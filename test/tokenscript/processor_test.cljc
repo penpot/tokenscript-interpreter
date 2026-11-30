@@ -486,6 +486,9 @@
   (t/testing "a value that does not parse"
     (t/is (= {[nil "b"] "{alpha} +"}
              (proc/reference-updates {"a" "1" "b" "{a} +"} {"a" "alpha"}))))
+  (t/testing "a template string keeps its text"
+    (t/is (= {[nil "b"] "`x-{alpha}-${{alpha} + 1}`"}
+             (proc/reference-updates {"a" "1" "b" "`x-{a}-${{a} + 1}`"} {"a" "alpha"}))))
   (t/testing "the caller's own value of its records"
     ;; the reader changes the value, so its value can not be written back
     (let [reader (fn [{:keys [val]}] {:value (str "(" val ")")})
