@@ -19,11 +19,13 @@
 (defn- write-token
   [{:keys [value type description deprecated]} {:keys [profile]}]
   (let [dtcg? (= :dtcg profile)
-        file-type (cond-> type (and dtcg? (some? type)) dtcg/write-type)]
+        file-type (cond-> type (and dtcg? (some? type)) dtcg/write-type)
+        extensions (when dtcg? (dtcg/write-extensions type value))]
     (cond-> {"$value" (if dtcg? (dtcg/write-value type value) value)}
       (some? file-type) (assoc "$type" file-type)
       (some? description) (assoc "$description" description)
-      (and dtcg? (some? deprecated)) (assoc "$deprecated" deprecated))))
+      (and dtcg? (some? deprecated)) (assoc "$deprecated" deprecated)
+      (some? extensions) (assoc "$extensions" extensions))))
 
 (defn- assoc-token
   "Puts a token into the nested tree at its name. A token whose name is

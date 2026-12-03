@@ -108,26 +108,44 @@
                    "ref" {:value "{form}" :type "gradient"}}
         document {:sets [{:name "s" :tokens gradients}] :themes []}
         written (get (write/write document {:profile :dtcg}) "s")
-        value #(get-in written [% "$value"])]
-    (t/testing "angles in degrees and stop positions become numbers, colors color objects"
-      (t/is (= {"kind" "linear"
-                "angle" 45
-                "stops" [{"color" {"colorSpace" "srgb" "components" [1 0 0] "hex" "#ff0000"}
-                          "position" 0}
-                         {"color" "{brand}" "position" 0.6667}
-                         {"color" {"colorSpace" "srgb" "components" [0 0 1] "hex" "#0000ff"}
-                          "position" "{end}"}]}
+        value #(get-in written [% "$value"])
+        extension #(get-in written [% "$extensions" "com.penpot"])]
+    (t/testing "the value is the list of stops: positions become numbers, colors color objects"
+      (t/is (= [{"color" {"colorSpace" "srgb" "components" [1 0 0] "hex" "#ff0000"}
+                 "position" 0}
+                {"color" "{brand}" "position" 0.6667}
+                {"color" {"colorSpace" "srgb" "components" [0 0 1] "hex" "#0000ff"}
+                 "position" "{end}"}]
                (value "form")))
-      (t/is (= [90 [0.25 1]]
-               [(get (value "plain") "angle") (map #(get % "position") (get (value "plain") "stops"))])))
+      (t/is (= [0.25 1] (map #(get % "position") (value "plain")))))
+    (t/testing "the kind and the angle in degrees, as a number, go to the extensions"
+      (t/is (= {"kind" "linear" "angle" 45} (extension "form")))
+      (t/is (= {"kind" "radial" "angle" 90} (extension "plain"))))
     (t/testing "other angle units, references and expressions stay strings"
-      (t/is (= "0.25turn" (get (value "turn") "angle")))
-      (t/is (= "{a} * 2" (get (value "sum") "angle")))
-      (t/is (= "25% + 25%" (get-in (value "sum") ["stops" 0 "position"])))
-      (t/is (= "{form}" (value "ref"))))
+      (t/is (= "0.25turn" (get (extension "turn") "angle")))
+      (t/is (= "{a} * 2" (get (extension "sum") "angle")))
+      (t/is (= "25% + 25%" (get-in (value "sum") [0 "position"])))
+      (t/is (= "{form}" (value "ref")))
+      (t/is (nil? (get-in written ["ref" "$extensions"]))))
+    (t/testing "reading it back gives the gradients, with their positions and colors as DTCG has them"
+      (let [tokens (th/set-tokens (read/read {"s" written} {:multi-set? true}) "s")]
+        (t/is (= {:value {"kind" "linear"
+                          "angle" 45
+                          "stops" [{"color" "#ff0000" "position" 0}
+                                   {"color" "{brand}" "position" 0.6667}
+                                   {"color" "#0000ff" "position" "{end}"}]}
+                  :type "gradient"}
+                 (get tokens "form")))
+        (t/is (= {"kind" "radial" "angle" 90 "stops" [{"color" "#000000" "position" 0.25}
+                                                      {"color" "#ffffff" "position" 1}]}
+                 (get-in tokens ["plain" :value])))
+        (t/is (= ["{a} * 2" "25% + 25%"]
+                 [(get-in tokens ["sum" :value "angle"]) (get-in tokens ["sum" :value "stops" 0 "position"])]))
+        (t/is (= (get gradients "ref") (get tokens "ref")))))
     (t/testing "the default profile writes them as given"
       (t/is (= (get-in gradients ["form" :value])
-               (get-in (write/write document) ["s" "form" "$value"]))))))
+               (get-in (write/write document) ["s" "form" "$value"])))
+      (t/is (nil? (get-in (write/write document) ["s" "form" "$extensions"]))))))
 
 (t/deftest gradient-offset
   (t/testing "a number is kept, a percentage becomes a fraction"

@@ -131,11 +131,15 @@
       (t/is (= {"one" [["INVALID_GRADIENT_STOPS" []]]
                 "no-stops" [["INVALID_GRADIENT_STOPS" []]]
                 "no-color" [["INVALID_GRADIENT_STOPS" []]]
-                "no-position" [["INVALID_GRADIENT_STOPS" []]]}
+                "no-position" [["INVALID_GRADIENT_STOPS" []]]
+                "stop-reference" [["INVALID_GRADIENT_STOPS" []]]
+                "plain" []}
                (issues {"one" (gradient {"stops" (subvec stops 0 1)})
                         "no-stops" [{"kind" "linear"} "gradient"]
                         "no-color" (with-stop {"position" "1"})
-                        "no-position" (with-stop {"color" "#fff"})}))))
+                        "no-position" (with-stop {"color" "#fff"})
+                        "stop-reference" (with-stop "{plain}")
+                        "plain" (gradient {})}))))
     (t/testing "positions go from 0 to 1, or from 0% to 100%"
       (t/is (= {"half" [] "percent" []
                 "big" [["INVALID_GRADIENT_STOP_POSITION" []]]

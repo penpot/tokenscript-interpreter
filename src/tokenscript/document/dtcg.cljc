@@ -24,8 +24,9 @@
   the same way. Shadows become a vector of objects with the DTCG keys.
 
   On write, literal dimensions, colors and numbers become DTCG objects
-  again. Gradient angles and stop positions become numbers. Expressions
-  and references stay strings.
+  again. A gradient becomes its list of stops, with positions as
+  numbers; its kind and angle go to `com.penpot` in `$extensions`, where
+  reading takes them from. Expressions and references stay strings.
 
   See docs/dtcg.md."
   (:require
@@ -353,26 +354,71 @@
     (sequential? v) (mapv read-shadow-object v)
     :else v))
 
+(def ^:private penpot-extension
+  "The key in `$extensions` of what a DTCG value has no place for: the
+  kind and the angle of a gradient."
+  "com.penpot")
+
+(def ^:private gradient-extension-keys
+  ["kind" "angle"])
+
+(defn- gradient-extension
+  "The kind and the angle of a gradient in the `$extensions` of its
+  token."
+  [extensions]
+  (let [extension (when (map? extensions) (get extensions penpot-extension))]
+    (when (map? extension)
+      (select-keys extension gradient-extension-keys))))
+
+(defn- clamp-position
+  "A number position is clamped to [0, 1], as DTCG 2025.10 says to read
+  it."
+  [stop]
+  (let [position (when (map? stop) (get stop "position"))]
+    (cond-> stop
+      (number? position) (assoc "position" (max 0 (min 1 position))))))
+
 (defn read-gradient
   "Reads a gradient value as a map with its `kind`, its `angle` and its
-  `stops`. The DTCG drafts write a gradient as a list of stops. This
-  function reads such a list as a linear gradient. References stay as
-  they are."
-  [v]
-  (if (sequential? v)
-    {"kind" "linear" "stops" (vec v)}
-    v))
+  `stops`. DTCG writes a gradient as a list of stops, and its kind and
+  angle under `com.penpot` in the `$extensions` of the token: this
+  function reads such a list with them, as a linear gradient when the
+  extensions have no kind. Number positions are clamped to [0, 1].
+  References stay as they are, and so does a map."
+  ([v] (read-gradient v nil))
+  ([v extensions]
+   (if (sequential? v)
+     (let [{:strs [kind angle]} (gradient-extension extensions)]
+       (cond-> {"kind" (or kind "linear") "stops" (mapv clamp-position v)}
+         (some? angle) (assoc "angle" angle)))
+     v)))
+
+(defn read-extensions
+  "The `$extensions` of a token of `type` with the file value `v`, less
+  what `read-value` reads into the value: the kind and the angle of a
+  gradient. Nil when nothing is left."
+  [type v extensions]
+  (let [extension (when (map? extensions) (get extensions penpot-extension))]
+    (not-empty
+     (if (and (= "gradient" type) (sequential? v) (map? extension))
+       (let [extension (apply dissoc extension gradient-extension-keys)]
+         (if (empty? extension)
+           (dissoc extensions penpot-extension)
+           (assoc extensions penpot-extension extension)))
+       extensions))))
 
 (defn read-value
   "Reads the value `v` of a token of `type` (a type name of the bundled
-  token types, see `read-type`). Returns `{:value v}`, with `:warnings`
-  for colors read as their hex, or `{:error reason}`."
-  [type v]
-  (read-tree (case type
-               "shadow"   (read-shadow v)
-               "gradient" (read-gradient v)
-               v)
-             []))
+  token types, see `read-type`), with the `$extensions` of the token.
+  Returns `{:value v}`, with `:warnings` for colors read as their hex, or
+  `{:error reason}`."
+  ([type v] (read-value type v nil))
+  ([type v extensions]
+   (read-tree (case type
+                "shadow"   (read-shadow v)
+                "gradient" (read-gradient v extensions)
+                v)
+              [])))
 
 ;; Writing values -------------------------------------------------------------
 
@@ -518,19 +564,34 @@
     (json-number offset)
     v))
 
-(defn- write-gradient
+(defn- gradient-with-stops?
   [v]
-  (if-not (map? v)
+  (and (map? v) (sequential? (get v "stops"))))
+
+(defn- write-gradient
+  "Writes a gradient as DTCG 2025.10 has it: the list of its stops. Its
+  kind and angle go to the `$extensions` of the token, see
+  `write-extensions`."
+  [v]
+  (if-not (gradient-with-stops? v)
     v
-    (cond-> v
-      (contains? v "angle") (update "angle" write-angle)
-      (sequential? (get v "stops"))
-      (update "stops" (fn [stops]
-                        (mapv (fn [stop]
-                                (cond-> stop
-                                  (and (map? stop) (contains? stop "color")) (update "color" write-color)
-                                  (and (map? stop) (contains? stop "position")) (update "position" write-stop-position)))
-                              stops))))))
+    (mapv (fn [stop]
+            (cond-> stop
+              (and (map? stop) (contains? stop "color")) (update "color" write-color)
+              (and (map? stop) (contains? stop "position")) (update "position" write-stop-position)))
+          (get v "stops"))))
+
+(defn write-extensions
+  "The `$extensions` of a token of `type` with the value `v` in DTCG
+  2025.10, nil for none: the kind and the angle of a gradient, which its
+  list of stops has no place for, under `com.penpot`."
+  [type v]
+  (when (and (= "gradient" (write-type type)) (gradient-with-stops? v))
+    (let [extension (cond-> {}
+                      (contains? v "kind") (assoc "kind" (get v "kind"))
+                      (contains? v "angle") (assoc "angle" (write-angle (get v "angle"))))]
+      (when (seq extension)
+        {penpot-extension extension}))))
 
 (defn write-value
   "Writes the value `v` of a token of `type` (a type name of the bundled

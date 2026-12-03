@@ -195,7 +195,14 @@
                              "map" {"$value" {"kind" "radial"
                                               "stops" [{"color" "#ff0000" "position" 0}
                                                        {"color" "#0000ff" "position" 1}]}}
-                             "alias" {"$value" "{gradient.map}"}}}
+                             "alias" {"$value" "{gradient.map}"}
+                             "penpot" {"$value" [{"color" "#ff0000" "position" 0}
+                                                 {"color" "#0000ff" "position" 1}]
+                                       "$extensions" {"com.penpot" {"kind" "radial" "angle" 45 "other" true}
+                                                      "org.example" {"a" 1}}}
+                             "clamped" {"$value" [{"color" "#ff0000" "position" -99}
+                                                  {"color" "#0000ff" "position" 42}]
+                                        "$extensions" {"com.penpot" {"angle" 90}}}}}
                 {:set-name "s"})
         tokens (th/set-tokens result "s")]
     (t/testing "a list of stops is a linear gradient"
@@ -203,6 +210,22 @@
                 "stops" [{"color" "#ff0000" "position" 0}
                          {"color" "srgb(0, 0, 1)" "position" "{position.end}"}]}
                (get-in tokens ["gradient.list" :value]))))
+    (t/testing "the kind and the angle are read from the com.penpot extensions"
+      (t/is (= {:value {"kind" "radial"
+                        "angle" 45
+                        "stops" [{"color" "#ff0000" "position" 0}
+                                 {"color" "#0000ff" "position" 1}]}
+                :type "gradient"
+                :extensions {"com.penpot" {"other" true} "org.example" {"a" 1}}}
+               (get tokens "gradient.penpot"))
+            "the other extensions are kept")
+      (t/is (= {:value {"kind" "linear"
+                        "angle" 90
+                        "stops" [{"color" "#ff0000" "position" 0}
+                                 {"color" "#0000ff" "position" 1}]}
+                :type "gradient"}
+               (get tokens "gradient.clamped"))
+            "positions outside [0, 1] are clamped"))
     (t/testing "a map and a reference are kept"
       (t/is (= {"kind" "radial"
                 "stops" [{"color" "#ff0000" "position" 0}
