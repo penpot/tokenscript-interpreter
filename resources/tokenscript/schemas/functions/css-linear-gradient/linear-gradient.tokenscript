@@ -6,13 +6,16 @@
 //   linear-gradient(0.25turn, #f00, #00f)
 //
 // The first argument is the direction when it is `to` and one or two
-// sides, or an angle in `deg`, `grad`, `rad` or `turn`. Without one the
+// sides, at most one of `top` and `bottom` and one of `left` and
+// `right`, or an angle in `deg`, `grad`, `rad` or `turn`. Without one the
 // gradient goes `to bottom`. A stop is a color, followed by one position
 // in percent, or two for two stops of the same color. A lone percentage
-// is a color hint and is left out. Stops without a position get the one
-// CSS gives them: the first is at 0%, the last at 100% and the stops in
-// between are spread evenly between the stops around them. Positions are
-// clamped to 0%-100%.
+// is a color hint and is left out. The positions are worked out as CSS
+// does (https://www.w3.org/TR/css-images-3/#color-stop-fixup): the
+// first stop is at 0% and the last at 100% when they have no position; a
+// position before the largest position of an earlier stop or hint moves
+// up to it; the stops without a position are spread evenly between the
+// stops around them. Positions are clamped to 0%-100%.
 //
 // Returns the value of a gradient token (see the `gradient` token type):
 // a Dictionary with `kind`, `angle` in degrees and `stops`, each a
@@ -55,13 +58,24 @@ if (is_list(args.get(0))) [
   if (type(args.get(0).get(0)) == "string") [
     if (args.get(0).get(0).lower() == "to") [
       first_stop = 1;
-      for side in args.get(0) [
-        if (type(side) == "string") [
-          word = side.lower();
-          if (word == "top") [ y = 1; ];
-          if (word == "bottom") [ y = -1; ];
-          if (word == "right") [ x = 1; ];
-          if (word == "left") [ x = -1; ];
+      if (args.get(0).length() > 3) [
+        valid = false;
+      ];
+      for side_index in range(1, args.get(0).length()) [
+        word = "";
+        if (type(args.get(0).get(side_index)) == "string") [
+          word = args.get(0).get(side_index).lower();
+        ];
+        if (word == "top" && y == 0) [
+          y = 1;
+        ] elif (word == "bottom" && y == 0) [
+          y = -1;
+        ] elif (word == "right" && x == 0) [
+          x = 1;
+        ] elif (word == "left" && x == 0) [
+          x = -1;
+        ] else [
+          valid = false;
         ];
       ];
       if (x == 0 && y == 0) [
@@ -73,20 +87,38 @@ if (is_list(args.get(0))) [
   ];
 ];
 
-// The stops. A position that is not known yet is -1.
+// The stops, in order. `known` says which have a position yet. The
+// first stop without a position is at 0%. `highest` is the largest
+// position of a stop or a hint so far: a smaller position moves up to
+// it.
 variable colors: List = [];
 variable positions: List = [];
+variable known: List = [];
+variable highest: Number = 0;
+variable position: Number = 0;
 
 for arg_index in range(first_stop, args.length()) [
   if (is_color(args.get(arg_index))) [
     colors.append(args.get(arg_index));
-    positions.append(-1);
+    if (colors.length() == 1) [
+      positions.append(0);
+      known.append(true);
+    ] else [
+      positions.append(0);
+      known.append(false);
+    ];
   ] elif (is_list(args.get(arg_index))) [
     if (is_color(args.get(arg_index).get(0)) && args.get(arg_index).length() <= 3) [
       for part_index in range(1, args.get(arg_index).length()) [
         if (type(args.get(arg_index).get(part_index)) == "%") [
+          position = args.get(arg_index).get(part_index).to_number();
+          if (colors.length() > 0) [
+            position = max(position, highest);
+          ];
+          highest = position;
           colors.append(args.get(arg_index).get(0));
-          positions.append(args.get(arg_index).get(part_index).to_number());
+          positions.append(position);
+          known.append(true);
         ] else [
           valid = false;
         ];
@@ -94,7 +126,11 @@ for arg_index in range(first_stop, args.length()) [
     ] else [
       valid = false;
     ];
-  ] elif (type(args.get(arg_index)) != "%") [
+  ] elif (type(args.get(arg_index)) == "%") [
+    if (colors.length() > 0) [
+      highest = max(args.get(arg_index).to_number(), highest);
+    ];
+  ] else [
     valid = false;
   ];
 ];
@@ -104,8 +140,9 @@ if (count < 2) [
   valid = false;
 ];
 
-// Every run of stops without a position is spread between the stops
-// around it
+// The last stop without a position is at 100%, or at the largest
+// position before it. Every run of stops without a position is spread
+// between the stops around it.
 variable last: Number = count - 1;
 variable index: Number = 1;
 variable run_end: Number = 0;
@@ -114,16 +151,14 @@ variable from: Number = 0;
 variable to: Number = 0;
 
 if (valid) [
-  if (positions.get(0) < 0) [
-    positions.update(0, 0);
-  ];
-  if (positions.get(last) < 0) [
-    positions.update(last, 100);
+  if (!known.get(last)) [
+    positions.update(last, max(100, highest));
+    known.update(last, true);
   ];
   while (index < last) [
-    if (positions.get(index) < 0) [
+    if (!known.get(index)) [
       run_end = index;
-      while (positions.get(run_end) < 0) [
+      while (!known.get(run_end)) [
         run_end = run_end + 1;
       ];
       from = positions.get(index - 1);

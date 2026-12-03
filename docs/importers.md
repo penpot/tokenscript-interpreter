@@ -41,9 +41,17 @@ is. The importer rewrites what it does not:
   gradient with their alpha applied first, so a fade to `transparent`
   keeps the color of the other stop. A renderer that blends the colors
   as they are fades through dark, half transparent colors instead.
-- Every stop gets a position in percent: the ones CSS gives stops without
-  one, clamped to 0%-100%. A color with two positions is two stops and a
-  color hint is left out.
+- Every stop gets a position in percent, the one CSS gives it
+  ([color stop fixup](https://www.w3.org/TR/css-images-3/#color-stop-fixup)):
+  the first stop is at 0% and the last at 100% when they have none, a
+  position before the largest one of an earlier stop or hint moves up to
+  it (`red 50%, blue 0` is `red 50%, blue 50%`), and the stops without
+  one are spread evenly between the stops around them. Positions are
+  clamped to 0%-100% after that. A color with two positions is two stops
+  and a color hint is left out.
+- A position that is a token reference stays as it is, and is not
+  compared with the others: its value is not known when the CSS is
+  imported.
 - A declaration (`background: linear-gradient(...);`) is read as its
   value.
 
@@ -52,5 +60,8 @@ reference) and token references anywhere stay as written.
 
 Text that is not a `linear-gradient()` gives nil: radial, conic and
 repeating gradients, a stop positioned in pixels, several gradients, an
-unbalanced call, or a `currentcolor` stop: it is the color of an
-element, which a token has none of.
+unbalanced call, a `to` direction with an unknown side or with two
+opposite or equal sides (`to left right`), a stop without a position
+next to one whose position is a reference (`red {p}, green, blue`: where
+green goes depends on `{p}`), or a `currentcolor` stop: it is the color
+of an element, which a token has none of.

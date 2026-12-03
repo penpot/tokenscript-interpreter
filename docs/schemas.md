@@ -256,12 +256,18 @@ linear-gradient(90deg, #f00 0%, {color.brand} 50% 80%, rgb(0, 0, 255) 100%)
 linear-gradient(0.25turn, {start}, {end})
 ```
 
-- The direction is `to` and one or two sides, or an angle in `deg`,
-  `grad`, `rad` or `turn`. Without one the gradient goes `to bottom`.
+- The direction is `to` and one or two sides, at most one of `top` and
+  `bottom` and one of `left` and `right`, or an angle in `deg`, `grad`,
+  `rad` or `turn`. Without one the gradient goes `to bottom`.
 - A stop is a color followed by one position in percent, or two for two
   stops of the same color; a lone percentage is a color hint and is left
-  out. Stops without a position get the one CSS gives them.
-  Positions are clamped to 0%-100%.
+  out. The positions are the ones CSS gives
+  ([color stop fixup](https://www.w3.org/TR/css-images-3/#color-stop-fixup)):
+  the first and last stop are at 0% and 100% when they have none, a
+  position before the largest one of an earlier stop or hint moves up to
+  it (`#f00 50%, #00f 0%` is `#f00 50%, #00f 50%`), and the stops
+  without one are spread evenly between the stops around them.
+  Positions are clamped to 0%-100% after that.
 - It returns null for arguments that make no gradient, which the token
   type reports as `INVALID_GRADIENT_TYPE`.
 - A negative position (`red -20%`) is a subtraction in tokenscript: write

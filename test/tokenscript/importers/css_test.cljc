@@ -46,6 +46,22 @@
              (map #(get % "position")
                   (stops "linear-gradient(red, orange 10%, yellow, green, blue)")))))
 
+  (t/testing "a position before an earlier one moves up to it, before the others are spread"
+    (t/are [text positions] (= positions (map #(get % "position") (stops text)))
+      "linear-gradient(red 50%, blue 0)"         ["50%" "50%"]
+      "linear-gradient(red 80%, green, blue 20%)" ["80%" "80%" "80%"]
+      "linear-gradient(red, green 60%, blue 40%, white)" ["0%" "60%" "60%" "100%"]
+      "linear-gradient(red, 70%, blue 40%)"      ["0%" "70%"]
+      "linear-gradient(red 120%, blue)"          ["100%" "100%"]))
+
+  (t/testing "a position that is a reference is not compared"
+    (t/is (= ["60%" "{p}" "60%"]
+             (map #(get % "position") (stops "linear-gradient(red 60%, green {p}, blue 40%)")))))
+
+  (t/testing "a stop next to a position that is a reference cannot be spread"
+    (t/is (nil? (css/linear-gradient "linear-gradient(red {p}, green, blue 100%)")))
+    (t/is (nil? (css/linear-gradient "linear-gradient(red, green, blue {p})"))))
+
   (t/testing "a stop at 0 is at 0%"
     (t/is (= ["0%" "100%"]
              (map #(get % "position") (stops "linear-gradient(red 0, blue)")))))
@@ -123,6 +139,10 @@
       "linear-gradient(red, blue))"
       "linear-gradient(red,, blue)"
       "linear-gradient(to nowhere, red, blue)"
+      "linear-gradient(to top banana, red, blue)"
+      "linear-gradient(to left right, red, blue)"
+      "linear-gradient(to top top, red, blue)"
+      "linear-gradient(to top left bottom, red, blue)"
       "linear-gradient(red 10px, blue 20px)"
       "linear-gradient(red 10% 20% 30%, blue)"
       "linear-gradient(#12345, blue)"

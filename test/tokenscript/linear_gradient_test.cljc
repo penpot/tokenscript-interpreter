@@ -83,6 +83,14 @@
              (map #(get % "position")
                   (get (gradient "linear-gradient(#f00, #0f0 10%, #ff0, #00f, #f0f)") "stops")))))
 
+  (t/testing "a position before an earlier one moves up to it, before the others are spread"
+    (t/are [value positions] (= positions (map #(get % "position") (get (gradient value) "stops")))
+      "linear-gradient(#f00 50%, #00f 0%)"                 [0.5 0.5]
+      "linear-gradient(#f00 80%, #0f0, #00f 20%)"          [0.8 0.8 0.8]
+      "linear-gradient(#f00, #0f0 60%, #00f 40%, #fff)"    [0 0.6 0.6 1]
+      "linear-gradient(#f00, 70%, #00f 40%)"               [0 0.7]
+      "linear-gradient(#f00 {p}, #0f0, #00f 10%)"          [0.2 0.2 0.2]))
+
   (t/testing "a color with two positions is two stops, a color hint is left out"
     (t/is (= [["#ff0000" 0] ["#ff0000" 0.5] ["#0000ff" 0.5] ["#0000ff" 1]]
              (map (juxt #(get % "color") #(get % "position"))
@@ -105,6 +113,10 @@
   (t/testing "arguments that make no gradient"
     (t/is (= :functions/requires-min-arguments (gradient "linear-gradient(#f00)")))
     (t/is (= :null (gradient "linear-gradient(to nowhere, #f00, #00f)")))
+    (t/is (= :null (gradient "linear-gradient(to top banana, #f00, #00f)")))
+    (t/is (= :null (gradient "linear-gradient(to left right, #f00, #00f)")))
+    (t/is (= :null (gradient "linear-gradient(to top top, #f00, #00f)")))
+    (t/is (= :null (gradient "linear-gradient(to top left bottom, #f00, #00f)")))
     (t/is (= :null (gradient "linear-gradient(#f00, 8)")))
     (t/is (= :null (gradient "linear-gradient(#f00 3px, #00f)")))))
 

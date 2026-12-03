@@ -123,7 +123,8 @@
   when the argument is a color stop."
   [[value & more]]
   (cond
-    (and (= "to" (name-of value)) (<= 1 (count more) 2) (every? name-of more))
+    (and (= "to" (name-of value)) (<= 1 (count more) 2) (every? name-of more)
+         (apply distinct? (map name-of more)))
     (get side-angles (into #{} (map name-of) more))
 
     (and (empty? more)
@@ -179,15 +180,17 @@
 (defn- arg->stops
   "Gives the color stops of an argument. A color with one position or
   with none gives one stop. A color with two positions gives two stops.
-  A color hint, a lone percentage, gives no stop. Gives nil for any
-  other argument. A stop without a position has a nil position."
+  A color hint, a lone percentage, gives a `:hint` with its position:
+  it is no stop, but it moves the stops after it as a stop does. Gives
+  nil for any other argument. A stop without a position has a nil
+  position."
   [[color & positions :as arg]]
   (cond
     (empty? arg)
     nil
 
     (and (empty? positions) (some? (position-percent color)))
-    []
+    [{:hint (position-percent color)}]
 
     :else
     (when-let [color (color->text color)]
@@ -197,33 +200,56 @@
             [{:color color :position nil}]
             (mapv (fn [position] {:color color :position position}) positions)))))))
 
-(defn- spread-positions
-  "Gives a position to each stop that has none, as CSS does:
+(defn- fix-up-positions
+  "Takes the stops and color hints of a gradient and gives its stops,
+  with the positions that CSS fixes up before it spreads the missing ones
+  (CSS Images 3, 3.4.3):
 
-  - The first stop gets 0%.
-  - The last stop gets 100%.
-  - The other stops get positions spread evenly between the nearest
-    stops that have a position."
+  - The first stop gets 0% and the last stop 100% when they have no
+    position.
+  - A position before the largest position of an earlier stop or hint
+    moves up to it: `red 50%, blue 0` is `red 50%, blue 50%`.
+
+  The hints are left out after this. A position that is a reference is
+  not compared: its value is not known here."
+  [items]
+  (let [stop-indexes (keep-indexed (fn [index item] (when-not (contains? item :hint) index)) items)
+        items        (-> (vec items)
+                         (update-in [(first stop-indexes) :position] #(if (nil? %) 0 %))
+                         (update-in [(last stop-indexes) :position] #(if (nil? %) 100 %)))]
+    (first
+     (reduce (fn [[stops highest] item]
+               (let [hint?    (contains? item :hint)
+                     position (if hint? (:hint item) (:position item))]
+                 (if (number? position)
+                   (let [position (max position (or highest position))]
+                     [(cond-> stops (not hint?) (conj (assoc item :position position)))
+                      position])
+                   [(cond-> stops (not hint?) (conj item)) highest])))
+             [[] nil]
+             items))))
+
+(defn- spread-positions
+  "Gives each stop without a position one spread evenly between the
+  nearest stops that have one, as CSS does. Gives nil when such a stop
+  is next to a stop whose position is a reference: where it goes depends
+  on a value that is not known here."
   [stops]
-  (let [last-index (dec (count stops))
-        stops      (-> stops
-                       (update-in [0 :position] #(if (nil? %) 0 %))
-                       (update-in [last-index :position] #(if (nil? %) 100 %)))
-        anchors    (into []
-                         (keep-indexed (fn [index {:keys [position]}]
-                                         (when (number? position)
-                                           [index position])))
-                         stops)]
-    (into []
-          (map-indexed
-           (fn [index stop]
-             (if (some? (:position stop))
-               stop
-               (let [[from-index from] (or (last (filter #(< (first %) index) anchors)) [0 0])
-                     [to-index to]     (or (first (filter #(> (first %) index) anchors)) [last-index 100])
-                     ratio             (/ (- index from-index) (- to-index from-index))]
-                 (assoc stop :position (+ from (* (- to from) ratio)))))))
-          stops)))
+  (let [anchors (keep-indexed (fn [index {:keys [position]}]
+                                (when (some? position) [index position]))
+                              stops)
+        spread  (fn [index]
+                  (let [[from-index from] (last (filter #(< (first %) index) anchors))
+                        [to-index to]     (first (filter #(> (first %) index) anchors))]
+                    (when (and (number? from) (number? to))
+                      (+ from (* (- to from) (/ (- index from-index) (- to-index from-index)))))))
+        stops   (into []
+                      (map-indexed (fn [index stop]
+                                     (cond-> stop
+                                       (nil? (:position stop)) (assoc :position (spread index)))))
+                      stops)]
+    (when (every? (comp some? :position) stops)
+      stops)))
 
 (defn- format-position
   "Moves a position outside the gradient to the nearest end of the
@@ -249,14 +275,15 @@
             stop-args (cond->> args (some? angle) (rest))
             stops     (map arg->stops stop-args)]
         (when (every? some? stops)
-          (let [stops (into [] cat stops)]
-            (when (>= (count stops) 2)
-              {"kind"  "linear"
-               "angle" (format-number (or angle default-angle))
-               "stops" (mapv (fn [{:keys [color position]}]
-                               {"color"    color
-                                "position" (format-position position)})
-                             (spread-positions stops))})))))))
+          (let [items (into [] cat stops)]
+            (when (>= (count (remove #(contains? % :hint) items)) 2)
+              (when-let [stops (spread-positions (fix-up-positions items))]
+                {"kind"  "linear"
+                 "angle" (format-number (or angle default-angle))
+                 "stops" (mapv (fn [{:keys [color position]}]
+                                 {"color"    color
+                                  "position" (format-position position)})
+                               stops)}))))))))
 
 (defn gradient->tokenscript
   "Writes the value of a `gradient` token that has an angle and stops as
