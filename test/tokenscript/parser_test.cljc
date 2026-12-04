@@ -133,4 +133,17 @@
         tree (:ast (parser/parse text {:mode :inline}))]
     (t/is (= "{x} + {b} * {x}" (ast/rename-references text tree {"a" "x"})))
     (t/is (= 3 (count (ast/reference-nodes tree))))
-    (t/is (= 2 (count (ast/reference-nodes tree "a"))))))
+    (t/is (= 2 (count (ast/reference-nodes tree "a")))))
+  (t/testing "in a template string"
+    (let [rename (fn [text opts]
+                   (ast/rename-references text (:ast (parser/parse text opts)) {"a" "xyz"}))]
+      (t/is (= "`x {xyz} y`" (rename "`x {a} y`" {:mode :inline})))
+      (t/is (= "`{xyz}{xyz}`" (rename "`{a}{a}`" {:mode :inline})))
+      (t/is (= "`pre ${{xyz} + 1} post`" (rename "`pre ${{a} + 1} post`" {:mode :inline}))
+            "in an expression of it")
+      (t/is (= "{xyz} + `x-{xyz}-${ {xyz} * {b} }-\\{a}` + {xyz}"
+               (rename "{a} + `x-{ a }-${ {a} * {b} }-\\{a}` + {a}" {:mode :inline}))
+            "next to references outside of it; an escaped brace is text")
+      (t/is (= "variable s: String = `n-{xyz}`;\nreturn `${{xyz}}` + s;"
+               (rename "variable s: String = `n-{a}`;\nreturn `${{a}}` + s;" nil))
+            "on a later line"))))
