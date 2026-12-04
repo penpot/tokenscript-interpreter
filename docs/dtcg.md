@@ -91,7 +91,36 @@ The format is decided per node, so a file can mix them:
 | `{"value": 16, "unit": "px"}`, `{"value": 200, "unit": "ms"}` (dimensions, durations) | `"16px"`, `"200ms"` |
 | `{"colorSpace": .., "components": .., "alpha": .., "hex": ..}` | the color in its color space, `oklch(0.628, 0.2577, 29.23, 0.5)`, see [colors](#colors) |
 | typography, other composites | the same map; its fields are read like values |
+| a gradient list | the map `{"kind": .., "angle": .., "stops": [..]}`: the `kind` and `angle` come from the `com.penpot` object of the token's `$extensions`, see [gradients](#gradients); without a kind it is a linear gradient. Number positions are clamped to 0-1, as the Format Module says to read them. A gradient map is kept |
 | a shadow object or list | a vector of shadow objects with `offsetX`, `offsetY`, `blur`, `spread`, `color` and `inset` (a boolean). The legacy `x`, `y` and `type: innerShadow` are read as `offsetX`, `offsetY` and `inset` |
+
+### Gradients
+
+A gradient in the Format Module is its list of stops. The
+[writer](#writing) puts the kind and the angle of a gradient, which the
+list has no place for, under `com.penpot` in the `$extensions` of the
+token, and the reader reads them back from there:
+
+```json
+{
+  "$type": "gradient",
+  "$value": [
+    {"color": {"colorSpace": "srgb", "components": [1, 0, 0], "hex": "#ff0000"}, "position": 0},
+    {"color": "{color.brand}", "position": 1}
+  ],
+  "$extensions": {"com.penpot": {"kind": "linear", "angle": 90}}
+}
+```
+
+is read as `{"kind" "linear" "angle" 90 "stops" [{"color" "#ff0000"
+"position" 0} {"color" "{color.brand}" "position" 1}]}`. The token's
+`:extensions` keep the rest of `$extensions`.
+
+A stop that references a gradient token (`"{gradient.start-stop}"`),
+which the Format Module allows (the reference stands for one stop), is
+kept as a reference. The `gradient` token type wants every stop to be a
+color and a position, so it reports such a gradient as
+`INVALID_GRADIENT_STOPS`.
 
 ### Colors
 
@@ -134,7 +163,7 @@ name is also a group is written as the group's `$root`.
 | Option | |
 |---|---|
 | `:profile :default` | The default: values as given, the type names as given, `$description` when the token has one. |
-| `:profile :dtcg` | DTCG 2025.10: literal dimensions as `{value, unit}` objects (`px` when there is no unit), colors as color objects in their color space (`srgb` for hex and HSL colors) with the `hex` the schemas convert them to, numeric font weights, numbers and opacities as numbers, typography fields under their DTCG names, and the type names below. References and expressions stay strings. |
+| `:profile :dtcg` | DTCG 2025.10: literal dimensions as `{value, unit}` objects (`px` when there is no unit), colors as color objects in their color space (`srgb` for hex and HSL colors) with the `hex` the schemas convert them to, numeric font weights, numbers and opacities as numbers, typography fields under their DTCG names, gradients as their list of stops, with positions as numbers from 0 to 1 (`50%` as `0.5`) and colors as color objects, their kind and angle (in degrees as a number) under `com.penpot` in `$extensions` (see [gradients](#gradients)), and the type names below. References and expressions stay strings. |
 
 | Type | DTCG 2025.10 type |
 |---|---|
@@ -147,6 +176,9 @@ name is also a group is written as the group's `$root`.
 A `:dtcg` file reads back with these types and values, not the
 document it was written from: `spacing` comes back as `dimension`, `4`
 as `4px`.
+
+`dtcg/gradient-offset` reads a stop position as that number: `"50%"`
+and `"0.5"` are `0.5`, references and expressions nil.
 
 `$themes` and `$metadata` are written in both profiles: the Format
 Module has no sets, and the

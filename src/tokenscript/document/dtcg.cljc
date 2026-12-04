@@ -5,24 +5,33 @@
 ;; Copyright (c) KALEIDOS SUBSIDIARY SL
 
 (ns tokenscript.document.dtcg
-  "What a DTCG token file means: which nodes are tokens, its type names,
-  JSON pointers, and the object values of the Format Module 2025.10, read
-  as tokenscript source and written back.
+  "Works out what a DTCG token file means: which nodes are tokens, its
+  type names, its JSON pointers and the object values of the Format
+  Module 2025.10. It reads them as tokenscript source and writes them
+  back.
 
-  Read, the object values become strings, so that tokenscript resolves
-  them and reports their errors (a missing token, a wrong type) as it
-  does for any token: `{value: 16, unit: \"px\"}` is `\"16px\"`, a color
-  object is the color in its color space, `oklch(0.628, 0.2577, 29.23)`,
-  and a JSON pointer is a reference. Strings, numbers and booleans are
-  kept. Composite values (typography, shadow) keep their structure;
-  their fields are read the same way. Shadows are normalized to a vector
-  of objects with the DTCG keys. Written, literal dimensions, colors and
-  numbers become DTCG objects again; expressions and references stay
-  strings.
+  On read, the object values become strings. Tokenscript then resolves
+  them and reports their errors, such as a missing token or a wrong
+  type, as for any token:
+
+  - `{value: 16, unit: \"px\"}` becomes `\"16px\"`.
+  - A color object becomes the color in its color space,
+    `oklch(0.628, 0.2577, 29.23)`.
+  - A JSON pointer becomes a reference.
+
+  Strings, numbers and booleans stay as they are. Composite values
+  (typography, shadow) keep their structure, and their fields are read
+  the same way. Shadows become a vector of objects with the DTCG keys.
+
+  On write, literal dimensions, colors and numbers become DTCG objects
+  again. A gradient becomes its list of stops, with positions as
+  numbers; its kind and angle go to `com.penpot` in `$extensions`, where
+  reading takes them from. Expressions and references stay strings.
 
   See docs/dtcg.md."
   (:require
    [clojure.string :as str]
+   [tokenscript.ast :as ast]
    [tokenscript.colors :as colors]
    [tokenscript.core :as tsc]
    [tokenscript.errors :as err]
@@ -345,30 +354,73 @@
     (sequential? v) (mapv read-shadow-object v)
     :else v))
 
+(def ^:private penpot-extension
+  "The key in `$extensions` of what a DTCG value has no place for: the
+  kind and the angle of a gradient."
+  "com.penpot")
+
+(def ^:private gradient-extension-keys
+  ["kind" "angle"])
+
+(defn- gradient-extension
+  "The kind and the angle of a gradient in the `$extensions` of its
+  token."
+  [extensions]
+  (let [extension (when (map? extensions) (get extensions penpot-extension))]
+    (when (map? extension)
+      (select-keys extension gradient-extension-keys))))
+
+(defn- clamp-position
+  "A number position is clamped to [0, 1], as DTCG 2025.10 says to read
+  it."
+  [stop]
+  (let [position (when (map? stop) (get stop "position"))]
+    (cond-> stop
+      (number? position) (assoc "position" (max 0 (min 1 position))))))
+
+(defn read-gradient
+  "Reads a gradient value as a map with its `kind`, its `angle` and its
+  `stops`. DTCG writes a gradient as a list of stops, and its kind and
+  angle under `com.penpot` in the `$extensions` of the token: this
+  function reads such a list with them, as a linear gradient when the
+  extensions have no kind. Number positions are clamped to [0, 1].
+  References stay as they are, and so does a map."
+  ([v] (read-gradient v nil))
+  ([v extensions]
+   (if (sequential? v)
+     (let [{:strs [kind angle]} (gradient-extension extensions)]
+       (cond-> {"kind" (or kind "linear") "stops" (mapv clamp-position v)}
+         (some? angle) (assoc "angle" angle)))
+     v)))
+
+(defn read-extensions
+  "The `$extensions` of a token of `type` with the file value `v`, less
+  what `read-value` reads into the value: the kind and the angle of a
+  gradient. Nil when nothing is left."
+  [type v extensions]
+  (let [extension (when (map? extensions) (get extensions penpot-extension))]
+    (not-empty
+     (if (and (= "gradient" type) (sequential? v) (map? extension))
+       (let [extension (apply dissoc extension gradient-extension-keys)]
+         (if (empty? extension)
+           (dissoc extensions penpot-extension)
+           (assoc extensions penpot-extension extension)))
+       extensions))))
+
 (defn read-value
   "Reads the value `v` of a token of `type` (a type name of the bundled
-  token types, see `read-type`). Returns `{:value v}`, with `:warnings`
-  for colors read as their hex, or `{:error reason}`."
-  [type v]
-  (read-tree (if (= "shadow" type) (read-shadow v) v) []))
+  token types, see `read-type`), with the `$extensions` of the token.
+  Returns `{:value v}`, with `:warnings` for colors read as their hex, or
+  `{:error reason}`."
+  ([type v] (read-value type v nil))
+  ([type v extensions]
+   (read-tree (case type
+                "shadow"   (read-shadow v)
+                "gradient" (read-gradient v extensions)
+                v)
+              [])))
 
 ;; Writing values -------------------------------------------------------------
-
-(defn- number-node?
-  [{:keys [node] :as ast}]
-  (case node
-    :num true
-    :element-with-unit (= :num (:node (:ast-node ast)))
-    :unary-op (and (= "-" (:value (:op-token ast))) (number-node? (:expr ast)))
-    false))
-
-(defn- literal-number
-  "The number of a literal number or dimension (`1.5`, `16px`, `-4px`).
-  Nil for references and other expressions, which stay strings."
-  [v]
-  (when-let [ast (and (string? v) (err/language-result #(:ast (parser/parse v {:mode :inline}))))]
-    (when (number-node? ast)
-      (err/language-result #(interp/interpret ast)))))
 
 (defn- json-number
   "Whole numbers as integers, so the file says `16`, not `16.0`."
@@ -382,7 +434,7 @@
 
 (defn- write-dimension
   [v]
-  (let [value (literal-number v)]
+  (let [value (tsc/literal-number v)]
     (cond
       (number? v) {"value" v "unit" "px"}
       (sym/number? value) {"value" (json-number (:value value)) "unit" "px"}
@@ -392,7 +444,7 @@
 
 (defn- write-number
   [v]
-  (let [value (literal-number v)]
+  (let [value (tsc/literal-number v)]
     (if (sym/number? value) (json-number (:value value)) v)))
 
 (def ^:private written-color-spaces
@@ -409,7 +461,7 @@
   [{:keys [node name args]}]
   (and (= :function-call node)
        (some? (colors/initializer (:colors (tsc/default-config)) name))
-       (every? number-node? args)))
+       (every? ast/number-node? args)))
 
 (defn- literal-color
   "The color of a hex color or a color call. Nil for references and
@@ -478,6 +530,69 @@
                          (read-shadow-object shadow))))
           v)))
 
+(defn gradient-offset
+  "Gives the offset of the literal stop position `v` of a gradient. A
+  number (`0.5`, `\"0.5\"`) stays as it is. A percentage (`\"50%\"`)
+  becomes a fraction. Gives nil for references, expressions and other
+  units. This function does not check the range. The `gradient` token
+  type checks it."
+  [v]
+  (if (number? v)
+    v
+    (let [value (tsc/literal-number v)]
+      (cond
+        (sym/number? value) (:value value)
+        ;; Rounded to 10 places, so that 66.67% is 0.6667 and not with
+        ;; the noise of a binary division
+        (and (sym/number-with-unit? value) (= "%" (:unit value)))
+        (/ (u/js-round (* (:value value) 1e8)) 1e10)))))
+
+(defn- write-angle
+  "Writes a literal angle in degrees, with or without `deg`, as a number.
+  Angles in other units, references and expressions stay strings."
+  [v]
+  (let [value (tsc/literal-number v)]
+    (cond
+      (sym/number? value) (json-number (:value value))
+      (and (sym/number-with-unit? value) (= "deg" (str/lower-case (:unit value))))
+      (json-number (:value value))
+      :else v)))
+
+(defn- write-stop-position
+  [v]
+  (if-let [offset (gradient-offset v)]
+    (json-number offset)
+    v))
+
+(defn- gradient-with-stops?
+  [v]
+  (and (map? v) (sequential? (get v "stops"))))
+
+(defn- write-gradient
+  "Writes a gradient as DTCG 2025.10 has it: the list of its stops. Its
+  kind and angle go to the `$extensions` of the token, see
+  `write-extensions`."
+  [v]
+  (if-not (gradient-with-stops? v)
+    v
+    (mapv (fn [stop]
+            (cond-> stop
+              (and (map? stop) (contains? stop "color")) (update "color" write-color)
+              (and (map? stop) (contains? stop "position")) (update "position" write-stop-position)))
+          (get v "stops"))))
+
+(defn write-extensions
+  "The `$extensions` of a token of `type` with the value `v` in DTCG
+  2025.10, nil for none: the kind and the angle of a gradient, which its
+  list of stops has no place for, under `com.penpot`."
+  [type v]
+  (when (and (= "gradient" (write-type type)) (gradient-with-stops? v))
+    (let [extension (cond-> {}
+                      (contains? v "kind") (assoc "kind" (get v "kind"))
+                      (contains? v "angle") (assoc "angle" (write-angle (get v "angle"))))]
+      (when (seq extension)
+        {penpot-extension extension}))))
+
 (defn write-value
   "Writes the value `v` of a token of `type` (a type name of the bundled
   token types) as DTCG 2025.10: literal dimensions, colors and numbers
@@ -489,4 +604,5 @@
     ("number" "fontWeight" "opacity") (write-number v)
     "typography" (write-typography v)
     "shadow" (write-shadow v)
+    "gradient" (write-gradient v)
     v))

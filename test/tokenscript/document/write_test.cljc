@@ -8,6 +8,7 @@
 (ns tokenscript.document.write-test
   (:require
    [clojure.test :as t]
+   [tokenscript.document.dtcg :as dtcg]
    [tokenscript.document.read :as read]
    [tokenscript.document.write :as write]
    [tokenscript.test-helpers :as th]))
@@ -87,6 +88,78 @@
     (t/testing "reading them back gives the same colors"
       (t/is (= (assoc colors "hsl" {:value "#ff0000" :type "color"})
                (th/set-tokens (read/read {"s" written} {:multi-set? true}) "s"))))))
+
+(t/deftest write-gradients
+  (let [gradients {"form" {:value {"kind" "linear"
+                                   "angle" "45deg"
+                                   "stops" [{"color" "#ff0000" "position" "0%"}
+                                            {"color" "{brand}" "position" "66.67%"}
+                                            {"color" "#0000ff" "position" "{end}"}]}
+                           :type "gradient"}
+                   "plain" {:value {"kind" "radial" "angle" "90"
+                                    "stops" [{"color" "#000" "position" "0.25"}
+                                             {"color" "#fff" "position" 1}]}
+                            :type "gradient"}
+                   "turn" {:value {"kind" "linear" "angle" "0.25turn" "stops" []}
+                           :type "gradient"}
+                   "sum" {:value {"kind" "linear" "angle" "{a} * 2"
+                                  "stops" [{"color" "#000" "position" "25% + 25%"}]}
+                          :type "gradient"}
+                   "ref" {:value "{form}" :type "gradient"}}
+        document {:sets [{:name "s" :tokens gradients}] :themes []}
+        written (get (write/write document {:profile :dtcg}) "s")
+        value #(get-in written [% "$value"])
+        extension #(get-in written [% "$extensions" "com.penpot"])]
+    (t/testing "the value is the list of stops: positions become numbers, colors color objects"
+      (t/is (= [{"color" {"colorSpace" "srgb" "components" [1 0 0] "hex" "#ff0000"}
+                 "position" 0}
+                {"color" "{brand}" "position" 0.6667}
+                {"color" {"colorSpace" "srgb" "components" [0 0 1] "hex" "#0000ff"}
+                 "position" "{end}"}]
+               (value "form")))
+      (t/is (= [0.25 1] (map #(get % "position") (value "plain")))))
+    (t/testing "the kind and the angle in degrees, as a number, go to the extensions"
+      (t/is (= {"kind" "linear" "angle" 45} (extension "form")))
+      (t/is (= {"kind" "radial" "angle" 90} (extension "plain"))))
+    (t/testing "other angle units, references and expressions stay strings"
+      (t/is (= "0.25turn" (get (extension "turn") "angle")))
+      (t/is (= "{a} * 2" (get (extension "sum") "angle")))
+      (t/is (= "25% + 25%" (get-in (value "sum") [0 "position"])))
+      (t/is (= "{form}" (value "ref")))
+      (t/is (nil? (get-in written ["ref" "$extensions"]))))
+    (t/testing "reading it back gives the gradients, with their positions and colors as DTCG has them"
+      (let [tokens (th/set-tokens (read/read {"s" written} {:multi-set? true}) "s")]
+        (t/is (= {:value {"kind" "linear"
+                          "angle" 45
+                          "stops" [{"color" "#ff0000" "position" 0}
+                                   {"color" "{brand}" "position" 0.6667}
+                                   {"color" "#0000ff" "position" "{end}"}]}
+                  :type "gradient"}
+                 (get tokens "form")))
+        (t/is (= {"kind" "radial" "angle" 90 "stops" [{"color" "#000000" "position" 0.25}
+                                                      {"color" "#ffffff" "position" 1}]}
+                 (get-in tokens ["plain" :value])))
+        (t/is (= ["{a} * 2" "25% + 25%"]
+                 [(get-in tokens ["sum" :value "angle"]) (get-in tokens ["sum" :value "stops" 0 "position"])]))
+        (t/is (= (get gradients "ref") (get tokens "ref")))))
+    (t/testing "the default profile writes them as given"
+      (t/is (= (get-in gradients ["form" :value])
+               (get-in (write/write document) ["s" "form" "$value"])))
+      (t/is (nil? (get-in (write/write document) ["s" "form" "$extensions"]))))))
+
+(t/deftest gradient-offset
+  (t/testing "a number is kept, a percentage becomes a fraction"
+    (t/is (== 0.5 (dtcg/gradient-offset "0.5")))
+    (t/is (== 0.5 (dtcg/gradient-offset ".5")))
+    (t/is (== 0.5 (dtcg/gradient-offset "50%")))
+    (t/is (== 0.6667 (dtcg/gradient-offset "66.67%")))
+    (t/is (== 0.101 (dtcg/gradient-offset "10.1%")))
+    (t/is (== 1 (dtcg/gradient-offset 1))))
+  (t/testing "the range is left to the gradient type"
+    (t/is (== 1.5 (dtcg/gradient-offset "150%"))))
+  (t/testing "references, expressions and other units are no offset"
+    (t/are [v] (nil? (dtcg/gradient-offset v))
+      "{stop.mid}" "25% + 25%" "10px" "" nil)))
 
 (t/deftest write-root-tokens
   (let [written (write/write {:sets [{:name "s" :tokens {"a" {:value "1" :type "number"}

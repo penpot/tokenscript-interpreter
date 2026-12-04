@@ -71,20 +71,21 @@
   value that cannot be read. `type` is the inherited group type."
   [node type]
   (let [legacy? (dtcg/legacy-token? node)
-        extensions (get node "$extensions")
         raw-value (cond
                     legacy? (get node "value")
                     (contains? node "$value") (get node "$value")
                     :else (dtcg/pointer->reference (get node "$ref")))
         type (or (get node "$type") (when legacy? (get node "type")) type)
         type (when (string? type) (dtcg/read-type type))
+        extensions (get node "$extensions")
         description (or (get node "$description") (when legacy? (get node "description")))
         properties (not-empty (into {} (remove (fn [[k]] (or (contains? known-token-keys k)
                                                              (not (dtcg/property? k)))))
                                     node))]
     (if (and (contains? node "$ref") (not (contains? node "$value")) (nil? raw-value))
       {:error {:reason :unsupported-pointer :pointer (get node "$ref")}}
-      (let [{:keys [value error warnings]} (dtcg/read-value type raw-value)]
+      (let [{:keys [value error warnings]} (dtcg/read-value type raw-value extensions)
+            extensions (dtcg/read-extensions type raw-value extensions)]
         (if error
           {:error error}
           {:token (cond-> {:value value}
