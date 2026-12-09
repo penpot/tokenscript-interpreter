@@ -218,6 +218,13 @@
                         "turn" (gradient {"angle" "0.25turn"})
                         "rad" (gradient {"angle" "1rad"})
                         "grad" (gradient {"angle" "100grad"})}))))
+    (t/testing "the angle takes no length, percentage or time"
+      (t/is (= {"px" [["INVALID_ROTATION_UNIT" ["angle"]]]
+                "percent" [["INVALID_ROTATION_UNIT" ["angle"]]]
+                "time" [["INVALID_ROTATION_UNIT" ["angle"]]]}
+               (issues {"px" (gradient {"angle" "12px"})
+                        "percent" (gradient {"angle" "50%"})
+                        "time" (gradient {"angle" "1s"})}))))
     (t/testing "the angle and the stop colors fail with the codes of their types"
       (t/is (= {"bad-angle" [["INVALID_ROTATION_TYPE" ["angle"]]]
                 "bad-color" [["INVALID_COLOR_TYPE" ["stops" 2 "color"]]]}
