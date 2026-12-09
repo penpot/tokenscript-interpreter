@@ -31,7 +31,8 @@ and `pi` return plain numbers.
 | `mod(a, b)` | Modulo, with the sign of `b` | `mod(-7, 3)` is `2` |
 | `remainder(a, b)` | Remainder, with the sign of `a` | `remainder(-7, 3)` is `-1` |
 | `pow(base, exponent)` | | `pow(2, 3)` is `8` |
-| `sqrt(x)`, `cbrt(x)` | Square and cube root | `cbrt(27)` is `3` |
+| `sqrt(x)` | Square root; `x >= 0` | `sqrt(9)` is `3` |
+| `cbrt(x)` | Cube root | `cbrt(27)` is `3` |
 | `exp(x)`, `expm1(x)` | `e^x` and `e^x - 1` | |
 | `pi()` | | |
 
@@ -78,6 +79,14 @@ Angles are in radians.
 | `atanh(x)` | `-1 < x < 1` |
 
 An argument outside its domain raises `:functions/argument-out-of-range`.
+
+## Results that are not numbers
+
+A function that returns NaN or an infinite number raises
+`:symbols/non-finite-number`, with the function name and `:value`
+(`:nan`, `:infinity` or `:-infinity`) in its data: `pow(-8, 1/3)`,
+`pow(0, -1)`, `exp(1000)`. The arithmetic operators raise the same
+error, see [Errors](errors.md#numbers-that-are-not-finite).
 
 ## Types
 

@@ -44,6 +44,22 @@ exception, its message as `:error`.
 | `errors/->error-map` | The error map of an exception or an error map. |
 | `errors/cause-data` | `{:cause error-map}` or `{:error message}` for an exception, to wrap it into the data of another error. |
 
+### Numbers that are not finite
+
+A number is never NaN or infinite. A function, an operator or a number
+literal whose result would be raises `:symbols/non-finite-number`.
+`:value` in its data is `:nan`, `:infinity` or `:-infinity`; a
+function adds `:function-name`, an operator `:operator`:
+
+```clojure
+pow(-8, 1/3)   ; {:code :symbols/non-finite-number :data {:function-name "pow" :value :nan}}
+10 ^ 400       ; {:code :symbols/non-finite-number :data {:operator "^" :value :infinity}}
+```
+
+An argument a function rejects up front raises
+`:functions/argument-out-of-range` instead: `sqrt(-1)` gives
+`{:function-name "sqrt" :constraint :non-negative}`.
+
 ## Issues
 
 `:issues` of a build result maps a token name to a vector of issues of

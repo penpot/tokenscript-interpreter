@@ -62,7 +62,10 @@
   (t/is (= {"ok" [] "percent" [] "big" ["INVALID_OPACITY_RANGE"] "big-percent" ["INVALID_OPACITY_RANGE"]
             "negative" ["INVALID_OPACITY_RANGE"] "px" ["INVALID_OPACITY_TYPE"]}
            (codes {"ok" ["0.5" "opacity"] "percent" ["50%" "opacity"] "big" ["2" "opacity"]
-                   "big-percent" ["150%" "opacity"] "negative" ["-0.5" "opacity"] "px" ["1px" "opacity"]}))))
+                   "big-percent" ["150%" "opacity"] "negative" ["-0.5" "opacity"] "px" ["1px" "opacity"]})))
+  (t/testing "NaN never reaches the range check, which it would pass"
+    (t/is (= {"sqrt" [:functions/argument-out-of-range] "pow" [:symbols/non-finite-number]}
+             (codes {"sqrt" ["sqrt(-1)" "opacity"] "pow" ["pow(-8, 1/3)" "opacity"]})))))
 
 (t/deftest color-test
   (t/is (= {"hex" [] "function" [] "number" ["INVALID_COLOR_TYPE"]}

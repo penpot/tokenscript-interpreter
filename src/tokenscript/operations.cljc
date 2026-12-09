@@ -86,17 +86,23 @@
     (err/raise :operations/division-by-zero))
   (/ a b))
 
+(defn- finite-op
+  "`f`, raising `:symbols/non-finite-number` with the operator when its
+  result is NaN or infinite."
+  [op f]
+  (fn [x y] (sym/check-finite (f x y) {:operator op})))
+
 (defn math
   "Evaluates the arithmetic operator `op` (`+`, `-`, `*`, `/`, `^`) on two
   numeric symbols. `convert` converts a vector of operands to a common
   unit (may be nil)."
   [op a b config convert]
   (case op
-    "+" (apply-math + a b convert)
-    "-" (apply-math - a b convert)
-    "*" (apply-multiplicative * a b config convert)
-    "/" (apply-multiplicative checked-divide a b config convert)
-    "^" (apply-power mth/pow a b)
+    "+" (apply-math (finite-op op +) a b convert)
+    "-" (apply-math (finite-op op -) a b convert)
+    "*" (apply-multiplicative (finite-op op *) a b config convert)
+    "/" (apply-multiplicative (finite-op op checked-divide) a b config convert)
+    "^" (apply-power (finite-op op mth/pow) a b)
     nil))
 
 (defn math-operator?

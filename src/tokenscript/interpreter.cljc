@@ -285,7 +285,7 @@
                               (number? (sym/value a)) (sym/value a)
                               :else (err/raise :functions/expects-number-arguments {:data {:function-name "sum"}})))]
     (if-not (some sym/number-with-unit? args)
-      (sym/number (reduce + 0.0 (map numeric args)))
+      (sym/number (sym/check-finite (reduce + 0.0 (map numeric args)) {:function-name "sum"}))
       (do
         (when-not (every? sym/numeric? args)
           (err/raise :functions/expects-number-arguments {:data {:function-name "sum"}}))
@@ -294,7 +294,7 @@
                           (catch #?(:clj Throwable :cljs :default) e
                             (err/raise :functions/unit-conversion-failed
                                        {:data (assoc (err/cause-data e) :function-name "sum")})))
-              total (reduce + 0.0 (map sym/value converted))]
+              total (sym/check-finite (reduce + 0.0 (map sym/value converted)) {:function-name "sum"})]
           (if-let [unit-arg (first (filter sym/number-with-unit? converted))]
             (sym/number-with-unit total (:unit unit-arg))
             (sym/number total)))))))
