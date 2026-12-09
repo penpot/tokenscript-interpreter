@@ -186,6 +186,12 @@
   [tok]
   (and (= :operation (:type tok)) (case (:value tok) ("+" "-") true false)))
 
+(defn- infix-additive-op?
+  "A `+` or `-` that is not the sign of a value: in a token value
+  `10px -5px` is two values (docs/language.md, Operators and spaces)."
+  [tok]
+  (and (additive-op? tok) (not (:sign? tok))))
+
 (defn- comparison-op?
   [tok]
   (case (:type tok) (:is-eq :is-not-eq :is-gt :is-lt :is-gt-eq :is-lt-eq) true false))
@@ -205,7 +211,7 @@
 (defn- comparison
   "Additive expression; binds tighter than the comparison operators."
   [p]
-  (bin-op-loop p term additive-op?))
+  (bin-op-loop p term infix-additive-op?))
 
 (defn- logic-term
   [p]

@@ -61,8 +61,8 @@
 ;; State ----------------------------------------------------------------------
 
 ;; A record rather than a map: the lexer reads and updates the state for
-;; every token.
-(defrecord LexerState [text pos line column last-unitable tolerant? greedy-strings?])
+;; every token. `depth` counts the open parentheses and brackets.
+(defrecord LexerState [text pos line column last-unitable tolerant? greedy-strings? depth])
 
 (defn make-lexer
   "Creates the lexer state for `text`. Options:
@@ -73,7 +73,7 @@
                      or a structural delimiter (inline mode)"
   ([text] (make-lexer text nil))
   ([text {:keys [tolerant? greedy-strings?]}]
-   (->LexerState (or text "") 0 1 1 nil (boolean tolerant?) (boolean greedy-strings?))))
+   (->LexerState (or text "") 0 1 1 nil (boolean tolerant?) (boolean greedy-strings?) 0)))
 
 (defn- char-of
   "One char string at `i` of `text`, nil out of range."
@@ -113,7 +113,8 @@
           (recur (inc i) (inc line) 1)
           (recur (inc i) line (inc column)))
         ;; One new record instead of three with a variadic assoc
-        (->LexerState text end line column (:last-unitable st) (:tolerant? st) (:greedy-strings? st))))))
+        (->LexerState text end line column (:last-unitable st) (:tolerant? st) (:greedy-strings? st)
+                      (:depth st))))))
 
 (defn- advance
   [st]
@@ -231,19 +232,171 @@
       :else
       (token :string result st start))))
 
+(defn- word-end
+  "End of the run of word chars that starts at `i`."
+  [text i]
+  (if (valid-string-element? (char-of text i))
+    (recur text (inc i))
+    i))
+
+(defn- greedy-word-end
+  "End of the run of greedy word chars that starts at `i`."
+  [text i]
+  (if (valid-string-element-greedy? (char-of text i))
+    (recur text (inc i))
+    i))
+
+(defn- space-end
+  "End of the whitespace that starts at `i`."
+  [text i]
+  (if (u/space? (char-of text i))
+    (recur text (inc i))
+    i))
+
+(def ^:private literal-keywords
+  #{"true" "false" "null" "undefined"})
+
+(def ^:private literal-starts
+  "First chars of a reference, a parenthesis, a quoted string, a hex color
+  and a list."
+  #{"{" "(" "\"" "'" "`" "#" "["})
+
+(defn- operator-end
+  "End of the binary operator that starts at `i`, nil when none does.
+  `//` is a comment."
+  [text i]
+  (let [p (char-of text (inc i))]
+    (case (char-of text i)
+      ("+" "-" "*" "^") (inc i)
+      "/" (when-not (ch= p "/") (inc i))
+      ("=" "!") (when (ch= p "=") (+ i 2))
+      (">" "<") (if (ch= p "=") (+ i 2) (inc i))
+      "&" (when (ch= p "&") (+ i 2))
+      "|" (when (ch= p "|") (+ i 2))
+      nil)))
+
+(def ^:private math-operator-chars
+  #{"+" "-" "*" "/" "^"})
+
+(defn- operand-at?
+  "True when an operand starts at `i`: a number, a reference, a
+  parenthesis or a function call (a name with `(` right after it), with
+  any signs before it (`5px--3`). With `literals?` a quoted string, a
+  hex color, a list, `true`, `false` and `null` as well. A bare word is
+  none. With `spaces?` the operand may follow whitespace (`5px- 3`)."
+  [text i literals? spaces?]
+  (let [c (char-of text i)]
+    (cond
+      (nil? c) false
+      (u/space? c) (and spaces? (recur text (space-end text i) literals? spaces?))
+      (or (ch= c "-") (ch= c "+")) (recur text (inc i) literals? spaces?)
+      (valid-identifier-start? c) (let [end (word-end text i)]
+                                    (or (ch= "(" (char-of text end))
+                                        (and literals?
+                                             (contains? literal-keywords (u/name-key (subs text i end))))))
+      :else (or (digit-start-at? text i)
+                (ch= c "{")
+                (ch= c "(")
+                (and literals? (contains? literal-starts c))))))
+
+(defn- operand-after?
+  "True when the operator from `i` to `end` has an operand. Math takes
+  numbers only, so a literal that is none is no operand of it."
+  [text i end spaces?]
+  (operand-at? text end (not (contains? math-operator-chars (char-of text i))) spaces?))
+
+(defn- dangling-operator-at?
+  "True when an operator without an operand right after it starts at `i`."
+  [text i]
+  (let [end (operator-end text i)]
+    (and (some? end) (not (operand-after? text i end false)))))
+
+(def ^:private prefix-chars
+  "Chars after which a value starts: brackets, separators and operators."
+  #{"(" "[" "," ":" ";" "+" "-" "*" "/" "^" "=" "<" ">" "!" "&" "|"})
+
+(defn- value-before?
+  "True when a value ends right before `i`."
+  [text i]
+  (let [c (char-of text (dec i))]
+    (and (some? c) (not (u/space? c)) (not (contains? prefix-chars c)))))
+
+(defn- spaced-operators?
+  "True where an operator reads by the spaces around it: in a token value,
+  outside parentheses and brackets. StyleDictionary never splits a group
+  into values, so `(2 *3)` is math."
+  [st]
+  (and (:greedy-strings? st) (zero? (:depth st))))
+
+(defn- operator-role
+  "How the operator at `i` of a token value reads, nil when none starts
+  there; asked only outside groups (`spaced-operators?`). It is an
+  `:operator` with operands right before and after it (`5px-3`) or
+  between spaces (`5px - 3`). With whitespace on one side only it is
+  none: after a space a `+` or `-` is the `:sign` of the value it starts
+  (`10px -5px` is two values), and anything else is part of a bare
+  `:word` (`5px- 3`, `-apple-system`, `2 *3`)."
+  [text i]
+  (when-let [end (operator-end text i)]
+    (let [c (char-of text i)
+          after (char-of text end)]
+      (cond
+        (value-before? text i) (if (operand-after? text i end false) :operator :word)
+        (or (nil? after) (u/space? after)) :operator
+        (and (or (ch= c "-") (ch= c "+")) (operand-at? text end false false)) :sign
+        :else :word))))
+
+(defn- unit-end
+  "End of a word in a format position, whose word chars run from `start`
+  to `end`. A unit with an operator right after it ends before the
+  operator when an operand follows: `5px-3` is `5px - 3` and not 5 and
+  the word `px-3`. An operator without an operand belongs to a bare
+  word, as far as the mode's words go: `5px-solid` is 5 and the word
+  `px-solid`, and with greedy strings `5px+solid` is 5 and `px+solid`.
+  A word that is no unit is no operand, so with greedy strings an
+  operator after it belongs to it: `5unknown+3` is 5 and `unknown+3`.
+  Where operators don't read by spaces, a script and a group of a token
+  value, the operand may follow whitespace: `(5px+ 3)` is `8px`."
+  [{:keys [text greedy-strings?] :as st} start end]
+  (let [cut (loop [i start]
+              (if (or (= i end) (ch= (char-of text i) "-")) i (recur (inc i))))
+        unit? (contains? supported-format-set (u/name-key (subs text start cut)))
+        ;; Without greedy strings `-` is the only operator in a word
+        operator (cond
+                   (not unit?) (when greedy-strings? end)
+                   (or greedy-strings? (< cut end)) cut)
+        op-end (when operator (operator-end text operator))]
+    (cond
+      (nil? op-end) end
+      ;; A script takes the operand after whitespace too, as it does
+      ;; after its other operators, and so does a group
+      (and unit? (operand-after? text operator op-end (not (spaced-operators? st)))) cut
+      greedy-strings? (greedy-word-end text end)
+      :else end)))
+
+(defn- read-greedy-word
+  "Reads a bare word up to whitespace or a delimiter."
+  [st]
+  (let [start (:pos st)
+        end (greedy-word-end (:text st) start)
+        st (advance-to st end)]
+    [(token :string (subs (:text st) start end) st start) st]))
+
 (defn- read-word
   "Reads an unquoted identifier/string element."
   [st]
   (let [start (:pos st)
-        greedy? (and (:greedy-strings? st) (not (valid-format-position? st start)))
+        format-position? (valid-format-position? st start)
+        greedy? (and (:greedy-strings? st) (not format-position?))
         check (if greedy? valid-string-element-greedy? valid-string-element?)]
     (loop [i start simple? true]
       (let [c (char-of (:text st) i)]
         (if (check c)
           (recur (inc i)
                  (and simple? (or (u/alphanumeric? c) (= c "-") (= c "_"))))
-          (let [st (advance-to st i)]
-            [(classify-word st (subs (:text st) start i) start simple?) st]))))))
+          (let [end (if format-position? (unit-end st start i) i)
+                st (advance-to st end)]
+            [(classify-word st (subs (:text st) start end) start (and simple? (<= end i))) st]))))))
 
 (defn- read-reference
   [st]
@@ -360,6 +513,11 @@
          tok (token type value st start)]
      [tok (if unitable? (assoc st :last-unitable tok) st)])))
 
+(defn- nest
+  "The `[token state]` of a bracket with the depth moved by `f`."
+  [[tok st] f]
+  [tok (assoc st :depth (max 0 (f (:depth st))))])
+
 (defn next-token
   "Returns `[token state']`. Raises on invalid input unless the lexer is
   tolerant, in which case invalid characters are skipped and partial
@@ -369,7 +527,9 @@
         text (:text st)
         pos (:pos st)
         c (char-of text pos)
-        p (char-of text (inc pos))]
+        p (char-of text (inc pos))
+        spaced? (spaced-operators? st)
+        role (when spaced? (operator-role text pos))]
     (cond
       (nil? c)
       [(token :eof nil st pos) st]
@@ -383,10 +543,26 @@
       (valid-identifier-start? c) (read-word st)
       (ch= c "{") (read-reference st)
 
+      ;; A token value: an operator that has whitespace on one side only,
+      ;; or no operand, is the sign of a value or part of a bare word
+      (= role :word)
+      (read-greedy-word st)
+
+      (= role :sign)
+      (let [[tok st] (simple-token st :operation c c)]
+        [(assoc tok :sign? true) st])
+
+      ;; and so is a `%` with such an operator right after it (`5%-solid`)
+      (and spaced?
+           (ch= c "%")
+           (valid-format-position? st pos)
+           (dangling-operator-at? text (inc pos)))
+      (read-greedy-word st)
+
       :else
       (case c
-        "[" (simple-token st :lblock "[" "[")
-        "]" (simple-token st :rblock "]" "]")
+        "[" (nest (simple-token st :lblock "[" "[") inc)
+        "]" (nest (simple-token st :rblock "]" "]") dec)
         "!" (if (ch= p "=")
               (simple-token st :is-not-eq "!=" "!=")
               (simple-token st :operation "!" "!"))
@@ -395,8 +571,8 @@
         "*" (simple-token st :operation "*" "*")
         "/" (simple-token st :operation "/" "/")
         "^" (simple-token st :operation "^" "^")
-        "(" (simple-token st :lparen "(" "(")
-        ")" (simple-token st :rparen ")" ")" true)
+        "(" (nest (simple-token st :lparen "(" "(") inc)
+        ")" (nest (simple-token st :rparen ")" ")" true) dec)
         "," (simple-token st :comma "," ",")
         "." (simple-token st :dot "." ".")
         "#" (read-hex-color st)

@@ -82,7 +82,152 @@
   (t/is (= ["7" "Number"] (inline "4 + 2.5 + 3 - 2.5")))
   (t/is (= ["9" "Number"] (inline "4 + 2 * 3 - 5 / 5")))
   (t/is (= ["6" "Number"] (inline "4 + -2 + 3 - -1")))
-  (t/is (= ["1rem" "NumberWithUnit.Rem"] (inline "10rem * 10%"))))
+  (t/is (= ["1rem" "NumberWithUnit.Rem"] (inline "10rem * 10%")))
+  ;; A `-` between a unit and an operand is a minus
+  (t/is (= ["2px" "NumberWithUnit.Px"] (inline "5px-3")))
+  (t/is (= ["3px" "NumberWithUnit.Px"] (inline "5px-2px")))
+  (t/is (= ["3px" "NumberWithUnit.Px"] (inline "5px-{n}" {"n" 2})))
+  (t/is (= ["3rem" "NumberWithUnit.Rem"] (inline "5rem-{n}" {"n" 2})))
+  (t/is (= ["2px" "NumberWithUnit.Px"] (inline "{d}px-3" {"d" 5})))
+  (t/is (= ["2px" "NumberWithUnit.Px"] (script "return 5px-3;")))
+  (t/is (= ["-2px" "NumberWithUnit.Px"] (inline "3-5px")))
+  (t/is (= ["0px" "NumberWithUnit.Px"] (inline "5px-3-2")))
+  (t/is (= ["8px" "NumberWithUnit.Px"] (inline "5px--3")))
+  (t/is (= ["4.5px" "NumberWithUnit.Px"] (inline "5px-.5")))
+  (t/is (= ["3px" "NumberWithUnit.Px"] (inline "5px-(2)")))
+  (t/is (= ["7px" "NumberWithUnit.Px"] (inline "5px-(-2)")))
+  (t/is (= ["2px" "NumberWithUnit.Px"] (inline "5px-abs(3)")))
+  (t/is (= ["2px" "NumberWithUnit.Px"] (inline "5px-ABS(-3)")))
+  (t/is (= ["8px" "NumberWithUnit.Px"] (inline "5px--abs(3)")))
+  (t/is (= ["3px" "NumberWithUnit.Px"] (inline "5px-max(1px, 2px)")))
+  (t/is (= ["2px" "NumberWithUnit.Px"] (script "return 5px-abs(3);")))
+  (t/is (= :interpreter/unknown-function (inline "5px-solid(3)")))
+  ;; The operand reads like after the other operators
+  (doseq [[operand minus plus] [["3" "2px" "8px"]
+                                ["3px" "2px" "8px"]
+                                [".5" "4.5px" "5.5px"]
+                                ["-3" "8px" "2px"]
+                                ["{n}" "3px" "7px"]
+                                ["(2)" "3px" "7px"]
+                                ["abs(3)" "2px" "8px"]]]
+    (t/is (= [minus "NumberWithUnit.Px"] (inline (str "5px-" operand) {"n" 2})) operand)
+    (t/is (= [plus "NumberWithUnit.Px"] (inline (str "5px+" operand) {"n" 2})) operand))
+  (t/is (= ["1px" "NumberWithUnit.Px"] (inline "min(5px-3, 1px)")))
+  (t/is (= ["8px 4px" "List.Implicit"] (inline "10px-2 5px-1")))
+  (t/is (= ["-43px" "NumberWithUnit.Px"] (inline "5px-3rem")))
+  (t/is (= :operations/cannot-mix-units (inline "5em-2px")))
+  ;; Without an operand the `-` stays in the word
+  (t/is (= ["5 px-solid" "List.Implicit"] (inline "5px-solid")))
+  (t/is (= ["12 pt-bold" "List.Implicit"] (inline "12pt-bold")))
+  (t/is (= ["0.3 s-ease" "List.Implicit"] (inline "0.3s-ease")))
+  (t/is (= ["5 px-px" "List.Implicit"] (inline "5px-px")))
+  (t/is (= ["5 px-abs" "List.Implicit"] (inline "5px-abs")))
+  (t/is (= ["5 px--solid" "List.Implicit"] (inline "5px--solid")))
+  (t/is (= ["5 px-" "List.Implicit"] (inline "5px-")))
+  (t/is (= ["5 px-x" "List.Implicit"] (script "variable x: Number = 2; return 5px-x;")))
+  ;; A token value: an operator without an operand is part of a word.
+  ;; Between spaces it is math and the word a wrong operand
+  (doseq [op ["+" "-" "*" "/" "^"]]
+    (t/is (= [(str "5 px" op "solid") "List.Implicit"] (inline (str "5px" op "solid"))) op)
+    (t/is (= [(str "5 px" op) "List.Implicit"] (inline (str "5px" op))) op)
+    (t/is (= [(str "5 px" op "solid 2px") "List.Implicit"] (inline (str "5px" op "solid 2px"))) op)
+    (t/is (= [(str "5 px" op " solid") "List.Implicit"] (inline (str "5px" op " solid"))) op)
+    (t/is (= [(str "5 " op "solid") "List.Implicit"] (inline (str "5" op "solid"))) op)
+    (t/is (= [(str "5 %" op "solid") "List.Implicit"] (inline (str "5%" op "solid"))) op)
+    (t/is (= [(str "5 unknown" op "solid") "List.Implicit"] (inline (str "5unknown" op "solid"))) op)
+    (t/is (= :interpreter/arithmetic-requires-number (inline (str "5 " op " solid"))) op)
+    (t/is (= :interpreter/arithmetic-requires-number (inline (str "5% " op " solid"))) op)
+    (t/is (= :interpreter/arithmetic-requires-number (inline (str "5px " op " solid"))) op))
+  (t/is (= ["2 px+solid" "List.Implicit"] (inline "{n}px+solid" {"n" 2})))
+  (t/is (= ["2 -solid" "List.Implicit"] (inline "{n}-solid" {"n" 2})))
+  (t/is (= ["5 unknown+3" "List.Implicit"] (inline "5unknown+3")))
+  (t/is (= ["5 px+ a" "List.Implicit"] (inline "5px+\"a\"")))
+  (t/is (= ["12 px/normal Arial" "List.Implicit"] (inline "12px/normal Arial")))
+  (t/is (= ["8px Arial" "List.Implicit"] (inline "12px/1.5 Arial")))
+  ;; Comparisons too, which take literals as operands
+  (t/is (= ["5 px==solid" "List.Implicit"] (inline "5px==solid")))
+  (t/is (= ["5 px>solid" "List.Implicit"] (inline "5px>solid")))
+  (t/is (= ["5 ==solid" "List.Implicit"] (inline "5==solid")))
+  (t/is (= :operations/incompatible-types (inline "5px == solid")))
+  (t/is (= ["true" "Boolean"] (inline "5px==5px")))
+  (t/is (= ["false" "Boolean"] (inline "5px==null")))
+  (t/is (= ["false" "Boolean"] (inline "{n}==null" {"n" 2})))
+  ;; A script: a word after an operator is a variable
+  (t/is (= ["7px" "NumberWithUnit.Px"] (script "variable x: Number = 2; return 5px+x;")))
+  (t/is (= ["10px" "NumberWithUnit.Px"] (script "variable x: Number = 2; return 5px*x;")))
+  (t/is (= ["7" "Number"] (script "variable x: Number = 2; return 5+x;")))
+  (t/is (= ["3px" "NumberWithUnit.Px"] (script "variable x: Number = 2; return 5px - x;")))
+  (t/is (= ["5 px- 2" "List.Implicit"] (script "variable x: Number = 2; return 5px- x;")))
+  ;; Only a whole unit ends before the `-`
+  (t/is (= ["5 unknown-x" "List.Implicit"] (inline "5unknown-x")))
+  (t/is (= ["5 emem-2px" "List.Implicit"] (inline "5emem-2px")))
+  (t/is (= ["5 px3-1" "List.Implicit"] (inline "5px3-1")))
+  (t/is (= ["5 px-3" "List.Implicit"] (inline "5 px-3"))))
+
+(t/deftest operators-and-spaces-test
+  ;; A token value: an operator is math with operands right before and
+  ;; after it, or between spaces
+  (t/is (= ["5px" "NumberWithUnit.Px"] (inline "10px-5px")))
+  (t/is (= ["5px" "NumberWithUnit.Px"] (inline "10px - 5px")))
+  (t/is (= ["6" "Number"] (inline "2*3")))
+  (t/is (= ["6" "Number"] (inline "2 * 3")))
+  ;; After a space a `+` or `-` is the sign of the next value
+  (t/is (= ["10px -5px" "List.Implicit"] (inline "10px -5px")))
+  (t/is (= ["0 -4px 0 4px" "List.Implicit"] (inline "0 -4px 0 4px")))
+  (t/is (= ["4px -2" "List.Implicit"] (inline "{d} -{n}" {"d" (sym/number-with-unit 4 "px") "n" 2})))
+  (t/is (= ["5 -3" "List.Implicit"] (inline "5 -3")))
+  (t/is (= ["5px 3" "List.Implicit"] (inline "5px +3")))
+  (t/is (= ["-5px -3" "List.Implicit"] (inline "-5px -3")))
+  (t/is (= ["-5px" "NumberWithUnit.Px"] (inline "-5px")))
+  (t/is (= ["-5px" "NumberWithUnit.Px"] (inline "- 5px")))
+  (t/is (= ["-8px" "NumberWithUnit.Px"] (inline "-5px-3")))
+  (t/is (= ["-2" "Number"] (inline "-{n}" {"n" 2})))
+  (t/is (= ["-3" "Number"] (inline "-(1+2)")))
+  (t/is (= ["-3" "Number"] (inline "-abs(3)")))
+  (t/is (= ["-6" "Number"] (inline "2 * -3")))
+  (t/is (= ["-6" "Number"] (inline "2*-3")))
+  (t/is (= ["8px" "NumberWithUnit.Px"] (inline "5px - -3")))
+  ;; but inside parentheses, function arguments and brackets every
+  ;; operator is math, with any spacing
+  (t/is (= ["5px" "NumberWithUnit.Px"] (inline "(10px -5px)")))
+  (t/is (= ["5px 2px" "List.Implicit"] (inline "(10px -5px) 2px")))
+  (t/is (= ["2px" "NumberWithUnit.Px"] (inline "min(10px -5px, 2px)")))
+  (t/is (= ["-2" "Number"] (inline "min(1, -2)")))
+  (t/is (= ["6" "Number"] (inline "(2 *3)")))
+  (t/is (= ["3" "Number"] (inline "(1+ 2)")))
+  (t/is (= ["2px" "NumberWithUnit.Px"] (inline "(5px- 3)")))
+  (t/is (= ["false" "Boolean"] (inline "(1 >2)")))
+  (t/is (= ["6" "Number"] (inline "min(2 *3, 10)")))
+  (t/is (= ["8px" "NumberWithUnit.Px"] (inline "min(5px+ 3, 10px)")))
+  (t/is (= ["6" "List"] (inline "[2 *3]")))
+  (t/is (= ["6 2 *3" "List.Implicit"] (inline "(2 *3) 2 *3"))
+        "after the group operators read by their spaces again")
+  ;; There a unit still keeps an operator without an operand, which
+  ;; leaves two values in the group, and any other operator is math
+  (t/is (= :parser/expected-token-type (inline "(5px+solid)")))
+  (t/is (= :interpreter/arithmetic-requires-number (inline "(5+solid)")))
+  (t/is (= :interpreter/unary-plus-non-number (inline "[-apple-system, sans-serif]")))
+  ;; With a space on one side only, any other operator is part of a word
+  (t/is (= ["5 px- 3" "List.Implicit"] (inline "5px- 3")))
+  (t/is (= ["5 px+ 3" "List.Implicit"] (inline "5px+ 3")))
+  (t/is (= ["5 + 3" "List.Implicit"] (inline "5+ 3")))
+  (t/is (= ["2 * 3" "List.Implicit"] (inline "2* 3")))
+  (t/is (= ["2 *3" "List.Implicit"] (inline "2 *3")))
+  (t/is (= ["4px - 2px" "List.Implicit"] (inline "{d}- 2px" {"d" (sym/number-with-unit 4 "px")})))
+  ;; and so is a sign or an operator right before a word
+  (t/is (= ["-apple-system" "String"] (inline "-apple-system")))
+  (t/is (= ["-apple-system, BlinkMacSystemFont, sans-serif" "List"]
+           (inline "-apple-system, BlinkMacSystemFont, sans-serif")))
+  (t/is (= ["Arial, -apple-system" "List"] (inline "Arial, -apple-system")))
+  (t/is (= ["--my-var" "String"] (inline "--my-var")))
+  (t/is (= ["5px -solid" "List.Implicit"] (inline "5px -solid")))
+  (t/is (= ["5 +solid" "List.Implicit"] (inline "5 +solid")))
+  (t/is (= ["a -b" "List.Implicit"] (inline "a -b")))
+  ;; A script reads its operators with any spacing
+  (t/is (= ["5px" "NumberWithUnit.Px"] (script "return 10px -5px;")))
+  (t/is (= ["8px" "NumberWithUnit.Px"] (script "return 5px+ 3;")))
+  (t/is (= ["2px" "NumberWithUnit.Px"] (script "return 5px- 3;")))
+  (t/is (= ["6" "Number"] (script "return 2 *3;"))))
 
 (t/deftest math-functions-test
   (t/is (= ["99999999999999" "Number"] (inline "abs(-99999999999999)")))
