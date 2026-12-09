@@ -1,5 +1,14 @@
-// A corner radius. A number, with or without a unit.
+// A corner radius: a number, a length or a percentage. Not negative.
 if (is_number({input}) || is_number_with_unit({input})) [
+  if (is_number_with_unit({input})) [
+    variable units: List = ["px", "em", "rem", "vw", "vh", "pt", "in", "cm", "mm", "ch", "%"];
+    if (units.index(type({input})) < 0) [
+      return "INVALID_BORDER_RADIUS_UNIT";
+    ];
+  ];
+  if ({input}.value < 0) [
+    return "INVALID_BORDER_RADIUS_NEGATIVE";
+  ];
   return true;
 ];
 return "INVALID_BORDER_RADIUS_TYPE";

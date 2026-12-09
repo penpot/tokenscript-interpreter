@@ -1,7 +1,7 @@
 {
   "name": "lineHeights",
   "type": "token",
-  "description": "A line height, as a ratio or with a unit.",
+  "description": "A line height, as a ratio or with a unit, not negative.",
   "validation": {
     "script": "./validation.tokenscript"
   }

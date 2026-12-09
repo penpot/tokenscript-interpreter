@@ -1,5 +1,12 @@
-// A rotation angle. A number, with or without a unit.
+// A rotation angle: a number of degrees, or an angle in deg, turn, rad or
+// grad.
 if (is_number({input}) || is_number_with_unit({input})) [
+  if (is_number_with_unit({input})) [
+    variable units: List = ["deg", "turn", "rad", "grad"];
+    if (units.index(type({input})) < 0) [
+      return "INVALID_ROTATION_UNIT";
+    ];
+  ];
   return true;
 ];
 return "INVALID_ROTATION_TYPE";

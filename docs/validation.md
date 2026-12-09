@@ -15,8 +15,10 @@ with another type, or without one, is not validated.
 
 | Type | Valid values | Codes |
 |---|---|---|
-| `dimension`, `sizing`, `spacing`, `borderRadius`, `fontSizes`, `letterSpacing`, `lineHeights`, `rotation` | A number, with or without a unit | `INVALID_<TYPE>_TYPE` (`INVALID_DIMENSION_TYPE`, `INVALID_SIZING_TYPE`, ..., `INVALID_FONT_SIZE_TYPE`, `INVALID_LINE_HEIGHT_TYPE`) |
-| `borderWidth` | Like `dimension`, not negative | `INVALID_BORDER_WIDTH_TYPE`, `INVALID_BORDER_WIDTH_NEGATIVE` |
+| `dimension`, `spacing`, `letterSpacing` | A number, a [length](#units) or a percentage | `INVALID_<TYPE>_TYPE`, `INVALID_<TYPE>_UNIT` (`INVALID_DIMENSION_TYPE`, `INVALID_SPACING_UNIT`, `INVALID_LETTER_SPACING_UNIT`, ...) |
+| `sizing`, `borderRadius`, `fontSizes`, `lineHeights` | Like `dimension`, not negative | `INVALID_<TYPE>_TYPE`, `INVALID_<TYPE>_UNIT`, `INVALID_<TYPE>_NEGATIVE` (`INVALID_SIZING_NEGATIVE`, `INVALID_BORDER_RADIUS_UNIT`, `INVALID_FONT_SIZE_TYPE`, `INVALID_LINE_HEIGHT_NEGATIVE`, ...) |
+| `borderWidth` | A number or a length, not negative; no percentage, as in CSS | `INVALID_BORDER_WIDTH_TYPE`, `INVALID_BORDER_WIDTH_UNIT`, `INVALID_BORDER_WIDTH_NEGATIVE` |
+| `rotation` | A number of degrees, or an angle (`deg`, `turn`, `rad`, `grad`) | `INVALID_ROTATION_TYPE`, `INVALID_ROTATION_UNIT` |
 | `number` | A number without a unit | `INVALID_NUMBER_TYPE`, `INVALID_NUMBER_UNIT` |
 | `opacity` | A number from 0 to 1, or from `0%` to `100%` | `INVALID_OPACITY_TYPE`, `INVALID_OPACITY_RANGE` |
 | `color` | A color in any color space | `INVALID_COLOR_TYPE` |
@@ -37,9 +39,22 @@ code of its type with the field's `:path`: `INVALID_DIMENSION_TYPE` at
 `[0 "blur"]`, `INVALID_COLOR_TYPE` at `["stops" 1 "color"]`.
 
 The checks are about the kind of value, so `1foo` (the number 1 and the
-word foo, an implicit list) is not a dimension. Units, ranges and
-keywords beyond these are up to the caller: which units a dimension may
-have, or the font weight names it knows.
+word foo, an implicit list) is not a dimension. Ranges and keywords
+beyond these are up to the caller: a maximum size, the font weight
+names it knows, the text decorations it supports.
+
+### Units
+
+The length units are `px`, `em`, `rem`, `vw`, `vh`, `pt`, `in`, `cm`,
+`mm` and `ch`. An angle (`deg`, `turn`, `rad`, `grad`) or a time (`s`,
+`ms`) is not a length, so `4deg` is not a border radius
+(`INVALID_BORDER_RADIUS_UNIT`), and a rotation in `px` is not an angle
+(`INVALID_ROTATION_UNIT`). The unit
+is checked first, then the sign: `-4deg` as a border radius is
+`INVALID_BORDER_RADIUS_UNIT`.
+
+Offsets, gaps, margins and letter spacing may be negative; sizes, radii,
+border widths, font sizes and line heights may not. Zero is valid.
 
 ## Token type schemas
 

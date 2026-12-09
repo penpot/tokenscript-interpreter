@@ -1,7 +1,7 @@
 {
   "name": "fontSizes",
   "type": "token",
-  "description": "A font size.",
+  "description": "A font size, not negative.",
   "validation": {
     "script": "./validation.tokenscript"
   }
