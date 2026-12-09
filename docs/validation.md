@@ -21,7 +21,7 @@ with another type, or without one, is not validated.
 | `opacity` | A number from 0 to 1, or from `0%` to `100%` | `INVALID_OPACITY_TYPE`, `INVALID_OPACITY_RANGE` |
 | `color` | A color in any color space | `INVALID_COLOR_TYPE` |
 | `textCase` | `none`, `uppercase`, `lowercase` or `capitalize`, in any letter case | `INVALID_TEXT_CASE_VALUE` |
-| `textDecoration` | A string; which keywords are allowed is up to the caller | `INVALID_TEXT_DECORATION_TYPE` |
+| `textDecoration` | `none`, `underline` or `strike-through`, in any letter case | `INVALID_TEXT_DECORATION_TYPE`, `INVALID_TEXT_DECORATION_VALUE` |
 | `fontWeights` | A number from 1 to 1000, a name (`bold`) or words (`700 italic`) | `INVALID_FONT_WEIGHT_TYPE`, `INVALID_FONT_WEIGHT_RANGE` |
 | `fontFamilies` | A name or a list of names | `INVALID_FONT_FAMILY_TYPE` |
 | `typography` | A dictionary; its fields by their types (below) | `INVALID_TYPOGRAPHY_TYPE` |

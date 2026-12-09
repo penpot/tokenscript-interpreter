@@ -73,7 +73,16 @@
             "decoration" [] "decoration-number" ["INVALID_TEXT_DECORATION_TYPE"]}
            (codes {"case" ["uppercase" "textCase"] "case-upper" ["Capitalize" "textCase"]
                    "case-bad" ["wat" "textCase"]
-                   "decoration" ["underline" "textDecoration"] "decoration-number" ["5" "textDecoration"]}))))
+                   "decoration" ["underline" "textDecoration"] "decoration-number" ["5" "textDecoration"]})))
+  (t/testing "text decorations are the keywords of Tokens Studio, in any letter case"
+    (t/is (= {"none" [] "strike" [] "upper" [] "spaces" [] "alias" []
+              "wavy" ["INVALID_TEXT_DECORATION_VALUE"] "css" ["INVALID_TEXT_DECORATION_VALUE"]
+              "alias-wavy" ["INVALID_TEXT_DECORATION_VALUE"]}
+             (codes {"none" ["none" "textDecoration"] "strike" ["strike-through" "textDecoration"]
+                     "upper" ["Strike-Through" "textDecoration"] "spaces" [" Underline " "textDecoration"]
+                     "alias" ["{strike}" "textDecoration"]
+                     "wavy" ["wavy" "textDecoration"] "css" ["line-through" "textDecoration"]
+                     "alias-wavy" ["{wavy}" "textDecoration"]})))))
 
 (t/deftest fonts-test
   (t/is (= {"name" [] "number" [] "words" [] "big" ["INVALID_FONT_WEIGHT_RANGE"]
@@ -92,7 +101,12 @@
                         (fn [is] (mapv (fn [[code path]] [code (vec path)]) is)))))
   (t/testing "field names match in kebab case too"
     (t/is (= {"x" [["INVALID_LINE_HEIGHT_TYPE" ["lineHeight"]]]}
-             (issues {"x" [{"font-size" "16" "line-height" "#fff"} "typography"]})))))
+             (issues {"x" [{"font-size" "16" "line-height" "#fff"} "typography"]}))))
+  (t/testing "a text decoration field is checked like a text decoration token"
+    (t/is (= {"ok" [] "wavy" [["INVALID_TEXT_DECORATION_VALUE" ["textDecoration"]]]}
+             (update-vals (issues {"ok" [{"fontSize" "16" "textDecoration" "Underline"} "typography"]
+                                   "wavy" [{"fontSize" "16" "textDecoration" "Wavy"} "typography"]})
+                          (fn [is] (mapv (fn [[code path]] [code (vec path)]) is)))))))
 
 (t/deftest shadow-test
   (let [shadow (fn [blur] [{"offsetX" "0" "offsetY" "4" "blur" blur "spread" "0" "color" "#000"}])]

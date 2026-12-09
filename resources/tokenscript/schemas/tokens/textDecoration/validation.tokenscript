@@ -1,6 +1,9 @@
-// A text decoration keyword. Which keywords are allowed is up to the
-// consumer.
+// A text decoration keyword of Tokens Studio, in any letter case.
 if (is_string({input})) [
-  return true;
+  variable keyword: String = {input}.trim().lower();
+  if (keyword == "none" || keyword == "underline" || keyword == "strike-through") [
+    return true;
+  ];
+  return "INVALID_TEXT_DECORATION_VALUE";
 ];
 return "INVALID_TEXT_DECORATION_TYPE";
