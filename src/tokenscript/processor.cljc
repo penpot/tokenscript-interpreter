@@ -229,6 +229,28 @@
       (add-error name error)
       (update :graph assoc name #{})))
 
+(defn- raw->symbol
+  "What `->symbol` makes of the raw value of `name`: a symbol, or the
+  error map of what it raises, such as `:symbols/non-finite-number` for
+  a NaN. An error in a field of a structured value has the field as
+  `:path` and gets the token name, as `field-error`."
+  [name ->symbol]
+  (try
+    (->symbol)
+    (catch #?(:clj Throwable :cljs :default) e
+      (let [error (exception->error e)]
+        (cond-> error
+          (:path error) (assoc :token-name name))))))
+
+(defn- resolve-raw
+  "Resolves `name` to the symbol `->symbol` makes of its raw value, or
+  fails it with the error that raises."
+  [st name ->symbol]
+  (let [v (raw->symbol name ->symbol)]
+    (if (err/error-map? v)
+      (fail-early st name v)
+      (resolve-early st name v))))
+
 ;; Parsing phase --------------------------------------------------------------
 
 (defn- statement-syntax-error?
@@ -362,7 +384,7 @@
   [st name {:keys [value type metadata]}]
   (let [fields (td/string-fields value name (:parsers st))]
     (if (empty? fields)
-      (resolve-early st name (td/structured->symbol value (or type "unknown") metadata (:parsers st)))
+      (resolve-raw st name #(td/structured->symbol value (or type "unknown") metadata (:parsers st)))
       (let [st (reduce (fn [st [path expr]]
                          (-> st
                              (put :sub-fields path
@@ -388,7 +410,7 @@
       (and (string? value) (contains? lex/uninterpreted-keyword-set value))
       (resolve-early st name (sym/string value))
 
-      (number? value) (resolve-early st name (sym/number value))
+      (number? value) (resolve-raw st name #(sym/number value))
       (boolean? value) (resolve-early st name (sym/boolean value))
       (nil? value) (resolve-early st name (sym/null))
       (or (map? value) (sequential? value)) (parse-structured st name data)
@@ -608,7 +630,7 @@
           (add-issue name failure))
       (let [{:keys [value type metadata]} (get (:data st) name)
             resolved-fields (into {} (map (fn [[path]] [path (get (:resolved st) path)])) fields)
-            token (td/structured->symbol-with-fields name resolved-fields value (or type "unknown") metadata (:parsers st))]
+            token (raw->symbol name #(td/structured->symbol-with-fields name resolved-fields value (or type "unknown") metadata (:parsers st)))]
         (store-result st name token)))))
 
 (defn- resolve-name

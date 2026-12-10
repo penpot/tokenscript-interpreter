@@ -60,6 +60,11 @@ An argument a function rejects up front raises
 `:functions/argument-out-of-range` instead: `sqrt(-1)` gives
 `{:function-name "sqrt" :constraint :non-negative}`.
 
+A token whose value is a NaN or infinite number, such as `1e400` in a
+JSON file, fails with `:symbols/non-finite-number` and only `:value` in
+its data; in a field of a structured token the issue has the field as
+`:path`. See [Resolver](resolver.md#resolution).
+
 ## Issues
 
 `:issues` of a build result maps a token name to a vector of issues of

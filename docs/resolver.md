@@ -106,7 +106,10 @@ a statement keyword (see
 [Language](language.md#inline-and-script-mode)).
 Numbers, booleans, nil and the bare CSS keywords listed in
 [Built-in functions](functions.md#other)
-are taken as they are.
+are taken as they are. A number value that is NaN or infinite (JSON
+decoders read `1e400` as infinity) fails the token with
+`:symbols/non-finite-number`, also in a field of a structured token,
+whose issue then has the field as `:path`.
 
 Resolution is a memoized depth first walk: resolving a token first
 resolves everything it references, so the evaluation order comes out of

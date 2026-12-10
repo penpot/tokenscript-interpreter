@@ -141,6 +141,41 @@
                          :object-parsers [td/number-with-unit-parser]})]
     (t/is (= "{small: 8px}" (value res "spacing")))))
 
+(t/deftest non-finite-values-test
+  (t/testing "a NaN or infinite number value fails its token only"
+    (doseq [[v kind] [[##NaN :nan]
+                      [##Inf :infinity]
+                      [##-Inf :-infinity]
+                      #?(:clj [(bigint (apply str (repeat 400 "9"))) :infinity])]]
+      (let [res (process {"x" {:value v :type "sizing"} "y" "{x} + 1" "z" "2"})]
+        (t/is (= [{:code :symbols/non-finite-number :data {:value kind}}]
+                 (mapv #(select-keys % [:code :data]) (get-in res [:issues "x"]))))
+        (t/is (number? (get-in res [:tokens "x"])) "the token keeps its raw value")
+        (t/is (= [:processor/dependency-error] (codes res "y")))
+        (t/is (= :symbols/non-finite-number (get-in res [:issues "y" 0 :data :cause :code])))
+        (t/is (= "2" (value res "z"))))))
+  (t/testing "a field of a structured token fails the token with its path"
+    (doseq [shadow [[{:offsetX "1px" :blur ##NaN :color "#000"}]
+                    [{:offsetX 1 :blur ##NaN}]]]
+      (let [res (process {"s" {:value shadow :type "shadow"} "ref" "{s}" "z" "2"})
+            [issue] (get-in res [:issues "s"])]
+        (t/is (= {:code :symbols/non-finite-number :data {:value :nan} :token-name "s" :path [0 "blur"]}
+                 (select-keys issue [:code :data :token-name :path])))
+        (t/is (= [:processor/dependency-error] (codes res "ref")))
+        (t/is (= "2" (value res "z"))))))
+  (t/testing "a number with unit read by an object parser"
+    (let [res (proc/build {"spacing" {:value {:small {:value ##Inf :unit "px"}} :type "spacing"}}
+                          {:config (h/core-config)
+                           :object-parsers [td/number-with-unit-parser]})]
+      (t/is (= {:code :symbols/non-finite-number :data {:value :infinity} :path ["small"]}
+               (select-keys (get-in res [:issues "spacing" 0]) [:code :data :path])))))
+  (t/testing "update-token"
+    (let [{:keys [state]} (process {"x" "1" "y" "{x} + 1"})
+          res (proc/update-token state "x" {:value ##Inf})]
+      (t/is (= [:symbols/non-finite-number] (codes res "x")))
+      (t/is (= [:processor/dependency-error] (codes res "y")))
+      (t/is (= [] (codes (proc/update-token (:state res) "x" {:value 3}) "y"))))))
+
 (t/deftest token-name-validation-test
   (let [res (process {"bad name" "1" "ok.name" "2"})]
     (t/is (= [:processor/invalid-token-name] (codes res "bad name")))
