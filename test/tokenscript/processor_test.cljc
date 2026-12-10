@@ -385,6 +385,12 @@
           rn (proc/rename-token (:state res) "typo" "type" {:update-references :visible})]
       (t/is (= "{typo.h.fontSize} + {type}" (proc/input rn "size")))
       (t/is (= "17" (value rn "size")))))
+  (t/testing "onto the name of a token whose reference it rewrites"
+    (let [st (:state (build-sets [[:core {"bad name" "{d}" "d" "1"}] [:dark {"d" "1"}]]))
+          rn (proc/rename-token st "d" "bad name" {:update-references :visible})
+          fresh (proc/build (get-in rn [:state :sets]))]
+      (t/is (= [:processor/invalid-token-name] (mapv :code (get-in rn [:issues "bad name"]))))
+      (t/is (= (get-in fresh [:issues "bad name"]) (get-in rn [:issues "bad name"])))))
   (t/testing "the old option :update-references? is refused"
     (let [st (:state (process {"a" "1" "b" "{a}"}))
           e (try (proc/rename-token st "a" "alpha" {:update-references? true})

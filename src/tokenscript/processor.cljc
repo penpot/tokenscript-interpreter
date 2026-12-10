@@ -1087,9 +1087,9 @@
         old-collisions (:collisions st)
         in-sets? #(some? (source-index sets %))
         appeared (into #{} (filter #(not= (defined? st %) (in-sets? %))) names)
-        names (if (seq appeared)
-                (distinct (concat names (names-below appeared (concat (keys old) (keys old-collisions)))))
-                names)
+        ;; a name given twice would be resolved twice, with its issues
+        names (into [] (distinct) (cond-> names
+                                    (seq appeared) (concat (names-below appeared (concat (keys old) (keys old-collisions))))))
         [tokens collisions]
         (reduce (fn [[tokens collisions] name]
                   (if-let [i (source-index sets name)]
