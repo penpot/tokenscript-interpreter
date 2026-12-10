@@ -1160,24 +1160,27 @@
      (assoc (result st) :dependents (if changed? (dependents-graph st name) {})))))
 
 (defn- renamed-reference
-  "The reference `ref` with the tokens of `renames`, `[[name new-name] ..]`
-  longest name first, renamed: a reference to one of them, or to a field
-  or key of it that is not a token of its own. Nil when `ref` references
-  none of them."
+  "The reference `ref` with the tokens of `renames`, `{name new-name}`,
+  renamed: a reference to one of them, or to a field or key of it. Nil
+  when `ref` references none of them, also when it references a token of
+  its own below a renamed name (`{a.x}`, `{typo.h.fontSize}` with a token
+  `typo.h`, when renaming `a` or `typo`). Looks up the `.` and `[` prefixes
+  of `ref`, longest first, up to the first token, so the cost does not
+  grow with `renames`."
   [defined? renames ref]
-  (some (fn [[name new-name]]
-          (cond
-            (= ref name) new-name
-
-            (and (str/starts-with? ref name)
-                 (contains? #{\. \[} (get ref (count name)))
-                 (not (defined? ref)))
-            (str new-name (subs ref (count name)))))
-        renames))
-
-(defn- longest-first
-  [renames]
-  (sort-by (comp - count first) renames))
+  (if-some [new-name (get renames ref)]
+    new-name
+    (when-not (defined? ref)
+      (loop [i (dec (count ref))]
+        (when (pos? i)
+          (let [c (nth ref i)]
+            (if (or (= c \.) (= c \[))
+              (let [prefix (subs ref 0 i)]
+                (if-some [new-name (get renames prefix)]
+                  (str new-name (subs ref i))
+                  (when-not (defined? prefix)
+                    (recur (dec i)))))
+              (recur (dec i)))))))))
 
 (defn- rewritable-parse
   "The AST and references of `value` for a rewrite. A value that does not
@@ -1216,8 +1219,8 @@
     (walk value)))
 
 (defn- references-any?
-  "Whether `value` references one of the tokens of `matches`, `[[name
-  name] ..]` longest first, or a field or key of it."
+  "Whether `value` references one of the tokens of `matches`, `{name
+  name}`, or a field or key of it (see `renamed-reference`)."
   [defined? matches value]
   (cond
     (string? value) (boolean (some #(renamed-reference defined? matches %) (:deps (rewritable-parse value))))
@@ -1251,7 +1254,7 @@
   token-name data)` is the value of a definition, `defined?` tells the
   names of the sets."
   [sets defined? renames scope value-of]
-  (let [renames (longest-first (remove (fn [[n n']] (= n n')) renames))]
+  (let [renames (into {} (remove (fn [[n n']] (= n n'))) renames)]
     (if (empty? renames)
       {}
       (into {}
@@ -1319,7 +1322,7 @@
   ([tokens names] (referencing-tokens tokens names nil))
   ([tokens names opts]
    (let [{:keys [sets defined? value-of]} (lookup tokens opts)
-         matches (longest-first (map (fn [n] (let [n (str/trim n)] [n n])) names))]
+         matches (into {} (map (fn [n] (let [n (str/trim n)] [n n]))) names)]
      (into #{}
            (keep (fn [[j k n data]]
                    (when (some->> (value-of j n data) (references-any? defined? matches))
@@ -1348,20 +1351,37 @@
                  (remove (fn [[n n']] (= n n'))))
         renames))
 
+(defn- below-index
+  "`{prefix name}`: for every dot prefix of the names `after`, the first
+  of them below it."
+  [after]
+  (persistent!
+   (reduce (fn [idx n]
+             (loop [idx idx
+                    dot (str/index-of n ".")]
+               (if dot
+                 (let [prefix (subs n 0 dot)]
+                   (recur (if (contains? idx prefix) idx (assoc! idx prefix n))
+                          (str/index-of n "." (inc dot))))
+                 idx)))
+           (transient {})
+           after)))
+
 (defn- name-collisions
   "The errors of the renames `renames`, `[[name new-name] ..]`: a new name
   in `taken` or given twice, or a new name below or above another of
   `after`, the names defined once the renames are made."
   [taken after renames]
-  (let [times (frequencies (map second renames))]
+  (let [times (frequencies (map second renames))
+        below (below-index after)]
     (into []
           (comp (mapcat (fn [[_ new-name]]
                           [(when (or (contains? taken new-name) (< 1 (get times new-name)))
                              (err/error-map :processor/token-already-exists {:data {:token-name new-name}}))
                            (when-let [parent (parent-name after new-name)]
                              (err/error-map :processor/token-name-collision {:data {:token-name new-name :parent parent}}))
-                           (when-let [below (some #(when (str/starts-with? % (str new-name ".")) %) after)]
-                             (err/error-map :processor/token-name-collision {:data {:token-name below :parent new-name}}))]))
+                           (when-let [n (get below new-name)]
+                             (err/error-map :processor/token-name-collision {:data {:token-name n :parent new-name}}))]))
                 (remove nil?)
                 (distinct))
           renames)))
@@ -1419,9 +1439,13 @@
   collection of set keys in every definition of those sets (see Renaming
   in docs/resolver.md). It refuses what `rename-collisions` reports for
   its set, so also a name below `name` while another set still defines
-  it. Returns the build result with `:dependents`."
+  it, and the option `:update-references?` it took before
+  `:update-references`. Returns the build result with `:dependents`."
   ([st name new-name] (rename-token st name new-name nil))
   ([st name new-name {:keys [update-references] :as opts}]
+   (when (contains? opts :update-references?)
+     (err/raise :processor/removed-option {:data {:option :update-references?
+                                                  :replacement :update-references}}))
    (let [name (str/trim name)
          new-name (str/trim new-name)
          _ (ensure-token st name)

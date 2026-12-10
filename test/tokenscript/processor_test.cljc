@@ -380,6 +380,19 @@
           rn (proc/rename-token (:state res) "a" "alpha" {:update-references :visible})]
       (t/is (= "{alpha} + {a.x}" (proc/input rn "b")))
       (t/is (= "3" (value rn "b")))))
+  (t/testing "nor to a field of a token below its name"
+    (let [res (process {"typo" "1" "typo.h" {:fontSize "16"} "size" "{typo.h.fontSize} + {typo}"})
+          rn (proc/rename-token (:state res) "typo" "type" {:update-references :visible})]
+      (t/is (= "{typo.h.fontSize} + {type}" (proc/input rn "size")))
+      (t/is (= "17" (value rn "size")))))
+  (t/testing "the old option :update-references? is refused"
+    (let [st (:state (process {"a" "1" "b" "{a}"}))
+          e (try (proc/rename-token st "a" "alpha" {:update-references? true})
+                 nil
+                 (catch #?(:clj Exception :cljs :default) e (select-keys (ex-data e) [:code :data])))]
+      (t/is (= {:code :processor/removed-option
+                :data {:option :update-references? :replacement :update-references}}
+               e))))
   (t/testing "in the renamed token itself"
     (let [res (process {"a" "{a}"})
           rn (proc/rename-token (:state res) "a" "alpha" {:update-references :visible})]
@@ -523,6 +536,13 @@
   (t/testing "a token below the renamed name keeps its references"
     (t/is (= {[nil "b"] "{alpha} + {a.x} + {alpha.y}"}
              (proc/reference-updates {"a" {:x "1" :y "2"} "a.x" "3" "b" "{a} + {a.x} + {a.y}"} {"a" "alpha"}))))
+  (t/testing "a field of a token below the renamed name follows that token"
+    (let [tokens {"typo" "1" "typo.h" {:size "16"} "b" "{typo.h.size} + {typo}"}]
+      (t/is (= {[nil "b"] "{typo.h.size} + {type}"}
+               (proc/reference-updates tokens {"typo" "type"})))
+      (t/is (= {[nil "b"] "{type.h.size} + {type}"}
+               (proc/reference-updates tokens {"typo" "type" "typo.h" "type.h"}))
+            "renamed with it, as in a group rename")))
   (t/testing "a string with a token name is not a reference"
     (t/is (= {[nil "b"] "'{a}' + {alpha}"}
              (proc/reference-updates {"a" "1" "b" "'{a}' + {a}"} {"a" "alpha"}))))
@@ -559,7 +579,9 @@
     (t/is (= #{[:dark "c"]} (proc/referencing-tokens sets ["typo"] {:scope :all}))
           "a reference to a field")
     (t/is (= #{[:dark "c"] [:dark "e"]} (proc/referencing-tokens sets ["a" "b"] {:scope [:dark]})))
-    (t/is (= #{} (proc/referencing-tokens sets ["x"] {:scope :all})))))
+    (t/is (= #{} (proc/referencing-tokens sets ["x"] {:scope :all})))
+    (t/is (= #{} (proc/referencing-tokens {"typo" "1" "typo.h" {:size "16"} "b" "{typo.h.size}"} ["typo"]))
+          "a field of a token below the name")))
 
 (t/deftest assoc-value-test
   (t/is (= "{b}" (td/assoc-value "{a}" "{b}")))

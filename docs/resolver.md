@@ -240,7 +240,10 @@ break when there is none, unless `:update-references` rewrites them:
 References to a field or key of the token (`{typo.fontSize}`) are
 rewritten too, as are the string leaves of structured values, but not
 references to a token of its own below the name (`{a.x}` when renaming
-`a`), nor a name in a string (`'{a}'`). A value that does not parse is
+`a`) or to a field of it (`{typo.h.fontSize}` with a token `typo.h`,
+when renaming `typo`), nor a name in a string (`'{a}'`). The option
+`:update-references?` of earlier versions raises
+`:processor/removed-option`. A value that does not parse is
 read tolerantly, so `{a} +` becomes `{alpha} +`. Renaming a shadowed
 definition rewrites nothing: the references are to the visible one.
 

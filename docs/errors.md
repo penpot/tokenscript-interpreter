@@ -121,6 +121,11 @@ A [token reader](resolver.md#token-reader) can fail a token with an
 error map of its own code; the tokens referencing it get
 `:processor/dependency-error` with that error as the `:cause`.
 
+`:processor/removed-option` is raised for an option that is no longer
+taken: `:option` names it and `:replacement` the option to use
+instead (`rename-token` with `:update-references?` gives `{:option
+:update-references? :replacement :update-references}`).
+
 `rename-token` raises `:processor/token-not-updatable` when it would
 [rewrite the references](resolver.md#renaming) in token data read by a
 `:token-reader` of the caller; `:token-name` names that token.
