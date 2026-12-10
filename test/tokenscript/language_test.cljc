@@ -131,6 +131,12 @@
     (t/is (= {:code :symbols/non-finite-number :data {:function-name "round_to" :value :nan}}
              (failure "round_to(1, 400)")))
     (t/is (= ["-8" "Number"] (inline "pow(-2, 3)"))))
+  (t/testing "a sum that is infinite"
+    (t/is (= {:code :symbols/non-finite-number :data {:function-name "sum" :value :infinity}}
+             (failure "sum({x}, {x})" {"x" 1e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:function-name "sum" :value :infinity}}
+             (failure "sum({x} * 1px, {x} * 1px)" {"x" 1e308})))
+    (t/is (= ["0" "Number"] (inline "sum({x}, -{x})" {"x" 1e308}))))
   (t/testing "an operator result that is not a number or infinite"
     (t/is (= {:code :symbols/non-finite-number :data {:operator "^" :value :nan}}
              (failure "(-8) ^ (1 / 3)")))
@@ -139,7 +145,17 @@
     (t/is (= {:code :symbols/non-finite-number :data {:operator "*" :value :infinity}}
              (failure "{x} * {x}" {"x" 1e200})))
     (t/is (= {:code :symbols/non-finite-number :data {:operator "*" :value :-infinity}}
-             (failure "{x} * -{x}px" {"x" 1e200}))))
+             (failure "{x} * -{x}px" {"x" 1e200})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "+" :value :infinity}}
+             (failure "{x} + {x}" {"x" 1e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "+" :value :infinity}}
+             (failure "{x}px + {x}px" {"x" 1e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "-" :value :-infinity}}
+             (failure "-{x} - {x}" {"x" 1e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "/" :value :infinity}}
+             (failure "{x} / 0.5" {"x" 1.7e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "/" :value :-infinity}}
+             (failure "{x}px / -0.5" {"x" 1.7e308}))))
   (t/testing "a number literal too large for a double"
     (t/is (= {:code :symbols/non-finite-number :data {:value :infinity}}
              (failure (apply str (repeat 400 "9")))))))
