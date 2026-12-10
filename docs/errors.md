@@ -63,7 +63,8 @@ An argument a function rejects up front raises
 A token whose value is a NaN or infinite number, such as `1e400` in a
 JSON file, fails with `:symbols/non-finite-number` and only `:value` in
 its data; in a field of a structured token the issue has the field as
-`:path`. See [Resolver](resolver.md#resolution).
+`:path`, as for a failing expression field, and the `:cause` of the
+tokens referencing it has not. See [Resolver](resolver.md#resolution).
 
 ## Issues
 

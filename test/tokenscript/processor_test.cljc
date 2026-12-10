@@ -167,6 +167,9 @@
         (t/is (= {:code :symbols/non-finite-number :data {:value :nan} :token-name "s" :path [0 "blur"]}
                  (select-keys issue [:code :data :token-name :path])))
         (t/is (= [:processor/dependency-error] (codes res "ref")))
+        (t/is (= {:code :symbols/non-finite-number :data {:value :nan}}
+                 (select-keys (get-in res [:issues "ref" 0 :data :cause]) [:code :data :path :token-name]))
+              "as for a failing expression field, the cause has no field path")
         (t/is (= "2" (value res "z"))))))
   (t/testing "a number with unit read by an object parser"
     (let [res (proc/build {"spacing" {:value {:small {:value ##Inf :unit "px"}} :type "spacing"}}
