@@ -446,4 +446,13 @@
       (t/is (nil? (:issues built)))
       (t/is (= "16px" (get (processor/tokens->strings built) "space.double")))
       (t/is (= "srgb(1, 0, 0)" (get (processor/tokens->strings built) "color.alias")))
-      (t/is (some? (get (processor/tokens->strings built) "color.dark"))))))
+      (t/is (some? (get (processor/tokens->strings built) "color.dark")))))
+  (t/testing "a number JSON decodes as infinite, `1e400`, fails its token only"
+    (let [result (read/read {"size" {"$type" "number"
+                                     "huge" {"$value" ##Inf}
+                                     "base" {"$value" 2}
+                                     "double" {"$value" "{size.base} * 2"}}}
+                            {:set-name "s"})
+          built (tsc/build (th/set-tokens result "s"))]
+      (t/is (= {"size.huge" [:symbols/non-finite-number]} (update-vals (:issues built) #(mapv :code %))))
+      (t/is (= "4" (get (processor/tokens->strings built) "size.double"))))))

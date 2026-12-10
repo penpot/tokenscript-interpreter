@@ -40,8 +40,10 @@
     :else (err/raise :functions/expects-number-arguments {:data {:function-name function-name}})))
 
 (defn- with-unit-of
-  "Number symbol for `n`, with the unit of `arg` when it has one."
-  [arg n]
+  "Number symbol for the result `n` of `function-name`, with the unit of
+  `arg` when it has one. Raises when `n` is NaN or infinite."
+  [function-name arg n]
+  (sym/check-finite n {:function-name function-name})
   (if (sym/number-with-unit? arg)
     (sym/number-with-unit n (:unit arg))
     (sym/number n)))
@@ -71,13 +73,13 @@
      (let [v (extract-number arg name)]
        (when (and out-of-domain? (out-of-domain? v))
          (out-of-range name constraint))
-       (with-unit-of arg (f v))))))
+       (with-unit-of name arg (f v))))))
 
 (defn- binary
   "Function of two numbers keeping the unit of the first."
   [name f]
   (fn [[a b]]
-    (with-unit-of a (f (extract-number a name) (extract-number b name)))))
+    (with-unit-of name a (f (extract-number a name) (extract-number b name)))))
 
 (defn- variadic
   "Function of the vector of one or more numbers keeping the first unit
@@ -87,14 +89,14 @@
     (when (empty? args)
       (err/raise :functions/requires-min-arguments {:data {:function-name name :min-args 1}}))
     (let [result (f (mapv #(extract-number % name) args))]
-      (with-unit-of (some #(when (sym/number-with-unit? %) %) args) result))))
+      (with-unit-of name (some #(when (sym/number-with-unit? %) %) args) result))))
 
 (defn- log-fn
   "`log(x)` and `log(x, base)`."
   [[arg base]]
   (let [v (extract-number arg "log")]
     (when (<= v 0) (out-of-range "log" :positive))
-    (with-unit-of arg
+    (with-unit-of "log" arg
       (if (nil? base)
         (Math/log v)
         (let [b (extract-number base "log")]
@@ -107,7 +109,7 @@
   [[arg precision]]
   (let [p (if (some? precision) (extract-number precision "round_to") 0)
         v (extract-number arg "round_to")]
-    (with-unit-of arg
+    (with-unit-of "round_to" arg
       (if (zero? p)
         (u/js-round v)
         (let [factor (mth/pow 10 p)]
@@ -117,7 +119,7 @@
   "`[name f]` or `[name f out-of-domain? constraint]`, see `unary`."
   [["round" u/js-round]
    ["abs" mth/abs]
-   ["sqrt" mth/sqrt]
+   ["sqrt" mth/sqrt neg? :non-negative]
    ["floor" mth/floor]
    ["ceil" mth/ceil]
    ;; Not mth/cubicroot: pow(x, 1/3) is inexact (27 -> 3.0000000000000004)

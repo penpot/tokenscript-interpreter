@@ -1,7 +1,7 @@
 {
   "name": "borderRadius",
   "type": "token",
-  "description": "A corner radius.",
+  "description": "A corner radius, not negative.",
   "validation": {
     "script": "./validation.tokenscript"
   }

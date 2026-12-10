@@ -9,6 +9,7 @@
   (:require
    [clojure.test :as t]
    [tokenscript.core :as tsc]
+   [tokenscript.lexer :as lex]
    [tokenscript.symbols :as sym]
    [tokenscript.token-types :as token-types]
    [tokenscript.validation :as validation]))
@@ -55,14 +56,69 @@
            (codes {"ok" ["1.5" "number"] "unit" ["10px" "number"] "string" ["abc" "number"]}))))
 
 (t/deftest border-width-test
-  (t/is (= {"ok" [] "negative" ["INVALID_BORDER_WIDTH_NEGATIVE"] "string" ["INVALID_BORDER_WIDTH_TYPE"]}
-           (codes {"ok" ["2px" "borderWidth"] "negative" ["-1" "borderWidth"] "string" ["thin" "borderWidth"]}))))
+  (t/is (= {"ok" [] "negative" ["INVALID_BORDER_WIDTH_NEGATIVE"] "string" ["INVALID_BORDER_WIDTH_TYPE"]
+            "percent" ["INVALID_BORDER_WIDTH_UNIT"]}
+           (codes {"ok" ["2px" "borderWidth"] "negative" ["-1" "borderWidth"] "string" ["thin" "borderWidth"]
+                   "percent" ["10%" "borderWidth"]}))))
+
+(t/deftest units-test
+  (t/testing "lengths and percentages take any length unit or %"
+    (t/is (= {"px" [] "rem" [] "em" [] "vw" [] "pt" [] "ch" [] "percent" []}
+             (codes {"px" ["8px" "sizing"] "rem" ["1rem" "fontSizes"] "em" ["1em" "letterSpacing"]
+                     "vw" ["50vw" "dimension"] "pt" ["12pt" "spacing"] "ch" ["2ch" "lineHeights"]
+                     "percent" ["50%" "borderRadius"]}))))
+  (t/testing "an angle or a time is not a length"
+    (t/is (= {"a" ["INVALID_DIMENSION_UNIT"] "b" ["INVALID_SIZING_UNIT"] "c" ["INVALID_SPACING_UNIT"]
+              "d" ["INVALID_BORDER_RADIUS_UNIT"] "e" ["INVALID_FONT_SIZE_UNIT"]
+              "f" ["INVALID_LETTER_SPACING_UNIT"] "g" ["INVALID_LINE_HEIGHT_UNIT"]}
+             (codes {"a" ["8deg" "dimension"] "b" ["2s" "sizing"] "c" ["10ms" "spacing"]
+                     "d" ["4deg" "borderRadius"] "e" ["12deg" "fontSizes"] "f" ["1s" "letterSpacing"]
+                     "g" ["12deg" "lineHeights"]}))))
+  (t/testing "every unit of the lexer but angles, times and % is a length of every length type"
+    ;; The scripts list the length units themselves: a unit added to the
+    ;; lexer fails here until the scripts say whether it is a length
+    (let [lengths (remove #{"deg" "turn" "rad" "grad" "s" "ms" "%"} lex/supported-formats)
+          types ["dimension" "sizing" "spacing" "borderRadius" "borderWidth"
+                 "fontSizes" "letterSpacing" "lineHeights"]]
+      (t/is (= {} (into {}
+                        (remove (comp empty? val))
+                        (codes (into {} (for [t types u lengths] [(str t "-" u) [(str "1" u) t]]))))))
+      (t/testing "and % of all but borderWidth"
+        (t/is (= (assoc (zipmap types (repeat [])) "borderWidth" ["INVALID_BORDER_WIDTH_UNIT"])
+                 (codes (into {} (map (fn [t] [t ["50%" t]])) types)))))))
+  (t/testing "a length, a percentage or a time is not a rotation"
+    (t/is (= {"plain" [] "px" ["INVALID_ROTATION_UNIT"] "percent" ["INVALID_ROTATION_UNIT"]
+              "time" ["INVALID_ROTATION_UNIT"]}
+             (codes {"plain" ["-90" "rotation"] "px" ["12px" "rotation"]
+                     "percent" ["10%" "rotation"] "time" ["1s" "rotation"]}))))
+  (t/testing "the resolved value is checked, not the written one"
+    (t/is (= {"base" [] "angle" ["INVALID_SIZING_UNIT"]}
+             (codes {"base" ["8" "sizing"] "angle" ["{base} * 1deg" "sizing"]})))))
+
+(t/deftest negative-test
+  (t/is (= {"a" ["INVALID_SIZING_NEGATIVE"] "b" ["INVALID_BORDER_RADIUS_NEGATIVE"]
+            "c" ["INVALID_FONT_SIZE_NEGATIVE"] "d" ["INVALID_LINE_HEIGHT_NEGATIVE"]
+            "zero" []}
+           (codes {"a" ["-12px" "sizing"] "b" ["-4" "borderRadius"] "c" ["-1rem" "fontSizes"]
+                   "d" ["-1.5" "lineHeights"] "zero" ["0" "sizing"]})))
+  (t/testing "the unit is checked before the sign"
+    (t/is (= {"r" ["INVALID_BORDER_RADIUS_UNIT"] "s" ["INVALID_SIZING_UNIT"]
+              "f" ["INVALID_FONT_SIZE_UNIT"] "l" ["INVALID_LINE_HEIGHT_UNIT"]}
+             (codes {"r" ["-4deg" "borderRadius"] "s" ["-2s" "sizing"]
+                     "f" ["-1deg" "fontSizes"] "l" ["-3ms" "lineHeights"]}))))
+  (t/testing "offsets, gaps and letter spacing may be negative"
+    (t/is (= {"dimension" [] "spacing" [] "letter" []}
+             (codes {"dimension" ["-8px" "dimension"] "spacing" ["-4px" "spacing"]
+                     "letter" ["-0.5px" "letterSpacing"]})))))
 
 (t/deftest opacity-test
   (t/is (= {"ok" [] "percent" [] "big" ["INVALID_OPACITY_RANGE"] "big-percent" ["INVALID_OPACITY_RANGE"]
             "negative" ["INVALID_OPACITY_RANGE"] "px" ["INVALID_OPACITY_TYPE"]}
            (codes {"ok" ["0.5" "opacity"] "percent" ["50%" "opacity"] "big" ["2" "opacity"]
-                   "big-percent" ["150%" "opacity"] "negative" ["-0.5" "opacity"] "px" ["1px" "opacity"]}))))
+                   "big-percent" ["150%" "opacity"] "negative" ["-0.5" "opacity"] "px" ["1px" "opacity"]})))
+  (t/testing "NaN never reaches the range check, which it would pass"
+    (t/is (= {"sqrt" [:functions/argument-out-of-range] "pow" [:symbols/non-finite-number]}
+             (codes {"sqrt" ["sqrt(-1)" "opacity"] "pow" ["pow(-8, 1/3)" "opacity"]})))))
 
 (t/deftest color-test
   (t/is (= {"hex" [] "function" [] "number" ["INVALID_COLOR_TYPE"]}
@@ -92,7 +148,11 @@
                         (fn [is] (mapv (fn [[code path]] [code (vec path)]) is)))))
   (t/testing "field names match in kebab case too"
     (t/is (= {"x" [["INVALID_LINE_HEIGHT_TYPE" ["lineHeight"]]]}
-             (issues {"x" [{"font-size" "16" "line-height" "#fff"} "typography"]})))))
+             (issues {"x" [{"font-size" "16" "line-height" "#fff"} "typography"]}))))
+  (t/testing "fields get the unit and sign checks of their types"
+    (t/is (= #{["INVALID_FONT_SIZE_NEGATIVE" ["fontSize"]] ["INVALID_LINE_HEIGHT_UNIT" ["lineHeight"]]}
+             (->> (get (issues {"x" [{"fontSize" "-16" "lineHeight" "2deg"} "typography"]}) "x")
+                  (into #{} (map (fn [[code path]] [code (vec path)]))))))))
 
 (t/deftest shadow-test
   (let [shadow (fn [blur] [{"offsetX" "0" "offsetY" "4" "blur" blur "spread" "0" "color" "#000"}])]
@@ -158,6 +218,13 @@
                         "turn" (gradient {"angle" "0.25turn"})
                         "rad" (gradient {"angle" "1rad"})
                         "grad" (gradient {"angle" "100grad"})}))))
+    (t/testing "the angle takes no length, percentage or time"
+      (t/is (= {"px" [["INVALID_ROTATION_UNIT" ["angle"]]]
+                "percent" [["INVALID_ROTATION_UNIT" ["angle"]]]
+                "time" [["INVALID_ROTATION_UNIT" ["angle"]]]}
+               (issues {"px" (gradient {"angle" "12px"})
+                        "percent" (gradient {"angle" "50%"})
+                        "time" (gradient {"angle" "1s"})}))))
     (t/testing "the angle and the stop colors fail with the codes of their types"
       (t/is (= {"bad-angle" [["INVALID_ROTATION_TYPE" ["angle"]]]
                 "bad-color" [["INVALID_COLOR_TYPE" ["stops" 2 "color"]]]}
@@ -198,4 +265,6 @@
 
 (t/deftest error-types-test
   (t/is (= ["INVALID_NUMBER_UNIT" "INVALID_NUMBER_TYPE"]
-           (token-types/validation-error-types (:tokens (tsc/default-config)) "number"))))
+           (token-types/validation-error-types (:tokens (tsc/default-config)) "number")))
+  (t/is (= ["INVALID_SIZING_UNIT" "INVALID_SIZING_NEGATIVE" "INVALID_SIZING_TYPE"]
+           (token-types/validation-error-types (:tokens (tsc/default-config)) "sizing"))))

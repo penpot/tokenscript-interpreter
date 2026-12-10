@@ -100,6 +100,66 @@
   (t/is (= ["3" "Number"] (inline "sqrt(9)")))
   (t/is (= ["10" "Number"] (inline "sum(3,2,2,3)"))))
 
+(defn- failure
+  "Code and data of the error raised by a token value expression."
+  ([text] (failure text nil))
+  ([text references]
+   (try
+     (h/evaluate text references {:mode :inline})
+     nil
+     (catch #?(:clj Throwable :cljs :default) e
+       (if (err/language-error? e)
+         (select-keys (ex-data e) [:code :data])
+         (throw e))))))
+
+(t/deftest non-finite-numbers-test
+  (t/testing "sqrt of a negative number is out of range"
+    (t/is (= {:code :functions/argument-out-of-range :data {:function-name "sqrt" :constraint :non-negative}}
+             (failure "sqrt(-1)")))
+    (t/is (= {:code :functions/argument-out-of-range :data {:function-name "sqrt" :constraint :non-negative}}
+             (failure "sqrt(-4px)")))
+    (t/is (= ["0" "Number"] (inline "sqrt(0)"))))
+  (t/testing "a function result that is not a number or infinite"
+    (t/is (= {:code :symbols/non-finite-number :data {:function-name "pow" :value :nan}}
+             (failure "pow(-8, 1/3)")))
+    (t/is (= {:code :symbols/non-finite-number :data {:function-name "pow" :value :infinity}}
+             (failure "pow(0, -1)")))
+    (t/is (= {:code :symbols/non-finite-number :data {:function-name "pow" :value :-infinity}}
+             (failure "pow(-10, 401)")))
+    (t/is (= {:code :symbols/non-finite-number :data {:function-name "exp" :value :infinity}}
+             (failure "exp(1000)")))
+    (t/is (= {:code :symbols/non-finite-number :data {:function-name "round_to" :value :nan}}
+             (failure "round_to(1, 400)")))
+    (t/is (= ["-8" "Number"] (inline "pow(-2, 3)"))))
+  (t/testing "a sum that is infinite"
+    (t/is (= {:code :symbols/non-finite-number :data {:function-name "sum" :value :infinity}}
+             (failure "sum({x}, {x})" {"x" 1e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:function-name "sum" :value :infinity}}
+             (failure "sum({x} * 1px, {x} * 1px)" {"x" 1e308})))
+    (t/is (= ["0" "Number"] (inline "sum({x}, -{x})" {"x" 1e308}))))
+  (t/testing "an operator result that is not a number or infinite"
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "^" :value :nan}}
+             (failure "(-8) ^ (1 / 3)")))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "^" :value :infinity}}
+             (failure "10 ^ 400")))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "*" :value :infinity}}
+             (failure "{x} * {x}" {"x" 1e200})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "*" :value :-infinity}}
+             (failure "{x} * -{x}px" {"x" 1e200})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "+" :value :infinity}}
+             (failure "{x} + {x}" {"x" 1e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "+" :value :infinity}}
+             (failure "{x}px + {x}px" {"x" 1e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "-" :value :-infinity}}
+             (failure "-{x} - {x}" {"x" 1e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "/" :value :infinity}}
+             (failure "{x} / 0.5" {"x" 1.7e308})))
+    (t/is (= {:code :symbols/non-finite-number :data {:operator "/" :value :-infinity}}
+             (failure "{x}px / -0.5" {"x" 1.7e308}))))
+  (t/testing "a number literal too large for a double"
+    (t/is (= {:code :symbols/non-finite-number :data {:value :infinity}}
+             (failure (apply str (repeat 400 "9")))))))
+
 (t/deftest control-flow-test
   (t/is (= ["10" "Number"] (script "variable x: Number = 0;
 variable y: Number = 5;

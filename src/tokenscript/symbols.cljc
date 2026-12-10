@@ -379,11 +379,31 @@
   [v]
   (or (number? v) (number-with-unit? v)))
 
+(defn non-finite
+  "`:nan`, `:infinity` or `:-infinity` for a number that is not finite,
+  nil otherwise."
+  [v]
+  (when (and (clojure.core/number? v) (not (mth/finite? v)))
+    (cond
+      (mth/nan? v) :nan
+      (pos? v) :infinity
+      :else :-infinity)))
+
+(defn check-finite
+  "`v`, or raises `:symbols/non-finite-number` when it is NaN or
+  infinite. `data` is merged into the error data."
+  ([v] (check-finite v nil))
+  ([v data]
+   (if-let [kind (non-finite v)]
+     (err/raise :symbols/non-finite-number {:data (assoc data :value kind)})
+     v)))
+
 (defn number
-  "Number symbol from a number, another numeric symbol or nil."
+  "Number symbol from a number, another numeric symbol or nil. Raises
+  for NaN and infinite numbers."
   [v]
   (cond
-    (clojure.core/number? v) (->NumberSymbol (double v))
+    (clojure.core/number? v) (->NumberSymbol (double (check-finite v)))
     (numeric? v) (->NumberSymbol (value v))
     (nil? v) (->NumberSymbol nil)
     :else (err/raise :symbols/value-must-be-type
@@ -392,7 +412,7 @@
 (defn number-with-unit
   [v unit]
   (let [safe (cond
-               (clojure.core/number? v) (double v)
+               (clojure.core/number? v) (double (check-finite v))
                (number? v) (:value v)
                (nil? v) nil
                :else (err/raise :symbols/value-must-be-type

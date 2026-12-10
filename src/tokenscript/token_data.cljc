@@ -13,6 +13,7 @@
   and vectors whose string leaves are expressions themselves."
   (:require
    [clojure.string :as str]
+   [tokenscript.errors :as err]
    [tokenscript.symbols :as sym]))
 
 ;; Normalization --------------------------------------------------------------
@@ -136,45 +137,54 @@
             (recur (subs remaining 1) acc)
             acc))))))
 
-(defn structured->symbol
-  "Token symbol for a structured value with no expression leaves."
-  ([value token-type] (structured->symbol value token-type nil default-object-parsers))
-  ([value token-type metadata parsers]
-   (cond
-     (map? value) (sym/token token-type
-                             (into (sym/value (sym/dictionary nil))
-                                   (map (fn [[k v]] [(key-name k) (value->symbol v parsers)]))
-                                   value)
-                             metadata)
-     (sequential? value) (sym/token token-type (mapv #(value->symbol % parsers) value) metadata)
-     :else (sym/token token-type value metadata))))
+(defn- leaf->symbol
+  "`value->symbol` for the leaf of a structured value at `path`, relative
+  to the token (`[0].blur`). A language error it raises gets the field
+  as `:path` (`[0 \"blur\"]`)."
+  [v path parsers]
+  (try
+    (value->symbol v parsers)
+    (catch #?(:clj Throwable :cljs :default) e
+      (if-let [error (err/->error-map e)]
+        (throw (ex-info (ex-message e) (assoc error :path (parse-field-path path)) e))
+        (throw e)))))
 
 (defn- build-value
-  [path original resolved parsers]
-  (cond
-    (contains? resolved path) (get resolved path)
-    (map? original) (if-let [parser (matching-parser parsers original)]
-                      ((:->symbol parser) original)
-                      (sym/dictionary (into (sym/value (sym/dictionary nil))
-                                            (map (fn [[k v]] [(key-name k) (build-value (str path "." (key-name k)) v resolved parsers)]))
-                                            original)))
-    (sequential? original) (sym/list (vec (map-indexed (fn [i v] (build-value (str path "[" i "]") v resolved parsers)) original)) false)
-    :else (value->symbol original parsers)))
+  "Symbol of the part `original` of the value of `token-name` at `path`,
+  relative to the token, with the expression leaves from `resolved`."
+  [token-name path original resolved parsers]
+  (let [full-path (str token-name path)]
+    (cond
+      (contains? resolved full-path) (get resolved full-path)
+      (map? original) (if (matching-parser parsers original)
+                        (leaf->symbol original path parsers)
+                        (sym/dictionary (into (sym/value (sym/dictionary nil))
+                                              (map (fn [[k v]] [(key-name k) (build-value token-name (str path "." (key-name k)) v resolved parsers)]))
+                                              original)))
+      (sequential? original) (sym/list (vec (map-indexed (fn [i v] (build-value token-name (str path "[" i "]") v resolved parsers)) original)) false)
+      :else (leaf->symbol original path parsers))))
 
 (defn structured->symbol-with-fields
   "Token symbol for a structured value whose expression leaves were
-  resolved to symbols (`resolved` maps field path to value)."
+  resolved to symbols (`resolved` maps field path to value). A leaf that
+  is no valid value, such as a NaN, raises with the field as `:path`."
   [token-name resolved original token-type metadata parsers]
   (cond
     (map? original) (sym/token token-type
                                (into (sym/value (sym/dictionary nil))
-                                     (map (fn [[k v]] [(key-name k) (build-value (str token-name "." (key-name k)) v resolved parsers)]))
+                                     (map (fn [[k v]] [(key-name k) (build-value token-name (str "." (key-name k)) v resolved parsers)]))
                                      original)
                                metadata)
     (sequential? original) (sym/token token-type
-                                      (vec (map-indexed (fn [i v] (build-value (str token-name "[" i "]") v resolved parsers)) original))
+                                      (vec (map-indexed (fn [i v] (build-value token-name (str "[" i "]") v resolved parsers)) original))
                                       metadata)
     :else (sym/token token-type original metadata)))
+
+(defn structured->symbol
+  "Token symbol for a structured value with no expression leaves."
+  ([value token-type] (structured->symbol value token-type nil default-object-parsers))
+  ([value token-type metadata parsers]
+   (structured->symbol-with-fields "" {} value token-type metadata parsers)))
 
 ;; Names ----------------------------------------------------------------------
 

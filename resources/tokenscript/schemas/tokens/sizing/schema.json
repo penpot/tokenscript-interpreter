@@ -1,7 +1,7 @@
 {
   "name": "sizing",
   "type": "token",
-  "description": "A width or height.",
+  "description": "A width or height, not negative.",
   "validation": {
     "script": "./validation.tokenscript"
   }
