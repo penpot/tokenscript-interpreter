@@ -106,7 +106,8 @@ cause, so callers can match the root cause's code:
 another token: `:token-name` is the token and `:parent` the longest
 token name above it (`{:token-name "a.b" :parent "a"}`). `rename-token`
 raises it instead of renaming a token below another one or above a
-group of tokens.
+group of tokens; above a group, `:token-name` is the group's smallest
+name.
 
 `:processor/invalid-scope` is raised for a `:scope` or
 `:update-references` that is neither `:visible`, `:all` nor a

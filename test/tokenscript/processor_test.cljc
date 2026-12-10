@@ -471,7 +471,12 @@
              (codes [[nil "color.primary.x"] [nil "color.primary.y"] [nil "x.a"]]))
           "tokens added as pairs, as when copying a group")
     (t/is (= [[:processor/token-already-exists {:token-name "w.a"}]] (codes [[nil "w.a"] [nil "w.a"]]))
-          "two copies under one name"))
+          "two copies under one name")
+    (t/is (= [[:processor/token-name-collision {:token-name "color.accent" :parent "color"}]]
+             (mapv (juxt :code :data)
+                   (proc/rename-collisions [[:core {"size" "4" "color.zz" "1" "color.primary" "2" "color.accent" "3"}]]
+                                           {"size" "color"})))
+          "onto a group: its smallest name, on the JVM and in ClojureScript"))
   (t/testing "in a set"
     (let [sets [[:core {"size" "4" "color.primary" "#f00" "x.a" "1"}]
                 [:dark {"space" "8"}]]

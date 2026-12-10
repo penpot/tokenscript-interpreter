@@ -1352,16 +1352,18 @@
         renames))
 
 (defn- below-index
-  "`{prefix name}`: for every dot prefix of the names `after`, the first
-  of them below it."
+  "`{prefix name}`: for every dot prefix of the names `after`, the
+  smallest of them below it, so the JVM and ClojureScript pick the same
+  one whatever the order of `after`."
   [after]
   (persistent!
    (reduce (fn [idx n]
              (loop [idx idx
                     dot (str/index-of n ".")]
                (if dot
-                 (let [prefix (subs n 0 dot)]
-                   (recur (if (contains? idx prefix) idx (assoc! idx prefix n))
+                 (let [prefix (subs n 0 dot)
+                       kept (get idx prefix)]
+                   (recur (if (and kept (neg? (compare kept n))) idx (assoc! idx prefix n))
                           (str/index-of n "." (inc dot))))
                  idx)))
            (transient {})
