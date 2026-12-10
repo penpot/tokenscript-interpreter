@@ -48,7 +48,136 @@
     (t/is (= [[:number "50"] [:format "%"]] (types-and-values "50%")))
     (t/is (= [[:number "10"] [:format "PX"]] (mapv (juxt :type #(str/upper-case (:value %)))
                                                    (butlast (lex/tokenize "10PX"))))
-          "formats are case insensitive")))
+          "formats are case insensitive"))
+  (t/testing "a unit ends before a `-` that an operand follows"
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:number "3"]] (types-and-values "5px-3")))
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:number "3"]]
+             (types-and-values "5px-3" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:format "rem"] [:operation "-"] [:reference "n"]] (types-and-values "5REM-{n}")))
+    (t/is (= [[:reference "a"] [:format "px"] [:operation "-"] [:number "2"] [:format "px"]]
+             (types-and-values "{a}px-2px")))
+    (t/is (= [[:lparen "("] [:number "1"] [:rparen ")"] [:format "px"] [:operation "-"] [:number "1"]]
+             (types-and-values "(1)px-1")))
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:lparen "("] [:number "2"] [:rparen ")"]]
+             (types-and-values "5px-(2)")))
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:number "0.5"]] (types-and-values "5px-.5")))
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:operation "-"] [:number "3"]]
+             (types-and-values "5px--3")))
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:string "abs"] [:lparen "("] [:number "3"] [:rparen ")"]]
+             (types-and-values "5px-abs(3)")))
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:string "abs"] [:lparen "("] [:number "3"] [:rparen ")"]]
+             (types-and-values "5px-abs(3)" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:string "my-fn"] [:lparen "("] [:rparen ")"]]
+             (types-and-values "5px-my-fn()")))
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:number "3"]] (types-and-values "5px- 3"))
+          "whitespace after the `-` is skipped, as after the other operators")
+    (t/is (= [[:number "5"] [:format "px"] [:operation "-"] [:reference "n"]] (types-and-values "5px-  {n}"))))
+  (t/testing "a unit keeps a `-` that no operand follows"
+    (t/is (= [[:number "5"] [:string "px-solid"]] (types-and-values "5px-solid")))
+    (t/is (= [[:number "5"] [:string "px-solid"]] (types-and-values "5px-solid" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:string "px-px"]] (types-and-values "5px-px")))
+    (t/is (= [[:number "5"] [:string "px-abs"]] (types-and-values "5px-abs")))
+    (t/is (= [[:number "5"] [:string "px-abs"] [:lparen "("]] (take 3 (types-and-values "5px-abs (3)"))))
+    (t/is (= [[:number "5"] [:string "px--solid"]] (types-and-values "5px--solid")))
+    (t/is (= [[:number "5"] [:string "px-"]] (types-and-values "5px-")))
+    (t/is (= [[:number "5"] [:string "px-"]] (types-and-values "5px- ")))
+    (t/is (= [[:number "5"] [:string "px-"] [:string "solid"]] (types-and-values "5px- solid"))
+          "a bare word after whitespace is no operand either"))
+  (t/testing "greedy strings: the other math operators without an operand stay in the word too"
+    (doseq [op ["+" "-" "*" "/" "^"]]
+      (t/is (= [[:number "5"] [:string (str "px" op "solid")]]
+               (types-and-values (str "5px" op "solid") {:greedy-strings? true})))
+      (t/is (= [[:number "5"] [:string (str "px" op)]]
+               (types-and-values (str "5px" op) {:greedy-strings? true})))
+      (t/is (= [[:number "5"] [:format "px"] [:operation op] [:number "3"]]
+               (types-and-values (str "5px" op "3") {:greedy-strings? true})))
+      (t/is (= [[:number "5"] [:string (str "px" op)] [:string "solid"]]
+               (types-and-values (str "5px" op " solid") {:greedy-strings? true})))
+      (t/is (= [[:number "5"] [:format "px"] [:operation op] [:string "solid"]]
+               (types-and-values (str "5px " op " solid") {:greedy-strings? true}))
+            "an operator between spaces is an operator"))
+    (t/is (= [[:number "5"] [:string "px+solid.x*2"]] (types-and-values "5px+solid.x*2" {:greedy-strings? true})))
+    (t/is (= [[:reference "a"] [:string "px+solid"]] (types-and-values "{a}px+solid" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:format "px"]] (types-and-values "5px//solid" {:greedy-strings? true}))
+          "`//` is still a comment"))
+  (t/testing "greedy strings: an operator without an operand is a word after a number, a reference, `)` and `%` too"
+    (t/is (= [[:number "5"] [:string "+solid"]] (types-and-values "5+solid" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:string "-solid"]] (types-and-values "5-solid" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:string "+"]] (types-and-values "5+" {:greedy-strings? true})))
+    (t/is (= [[:reference "a"] [:string "-solid"]] (types-and-values "{a}-solid" {:greedy-strings? true})))
+    (t/is (= [[:rparen ")"] [:string "/solid"]] (drop 2 (types-and-values "(1)/solid" {:greedy-strings? true}))))
+    (t/is (= [[:number "5"] [:string "%+solid"]] (types-and-values "5%+solid" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:string "%-solid"]] (types-and-values "5%-solid" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:format "%"] [:operation "-"] [:number "3"]] (types-and-values "5%-3" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:operation "-"] [:number "3"]] (types-and-values "5-3" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:operation "+"] [:string "solid"]] (types-and-values "5 + solid" {:greedy-strings? true}))))
+  (t/testing "greedy strings: a word that is no unit keeps an operator after it"
+    (t/is (= [[:number "5"] [:string "unknown+solid"]] (types-and-values "5unknown+solid" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:string "unknown+3"]] (types-and-values "5unknown+3" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:string "unknown"]] (types-and-values "5unknown" {:greedy-strings? true}))))
+  (t/testing "greedy strings: comparisons without an operand stay in the word, and take literals"
+    (doseq [op ["==" "!=" ">" "<" ">=" "<=" "&&" "||"]]
+      (t/is (= [[:number "5"] [:string (str "px" op "solid")]]
+               (types-and-values (str "5px" op "solid") {:greedy-strings? true}))))
+    (t/is (= [[:number "5"] [:format "px"] [:is-eq "=="] [:number "5"] [:format "px"]]
+             (types-and-values "5px==5px" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:format "px"] [:is-eq "=="] [:reserved-keyword "null"]]
+             (types-and-values "5px==null" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:format "px"] [:is-eq "=="] [:explicit-string "a"]]
+             (types-and-values "5px==\"a\"" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:string "px+"] [:explicit-string "a"]]
+             (types-and-values "5px+\"a\"" {:greedy-strings? true}))
+          "math takes numbers only"))
+  (t/testing "greedy strings: an operator with whitespace on one side only"
+    (let [tokens (lex/tokenize "10px -5px" {:greedy-strings? true})]
+      (t/is (= [[:number "10"] [:format "px"] [:operation "-"] [:number "5"] [:format "px"]]
+               (mapv (juxt :type :value) (butlast tokens))))
+      (t/is (= [nil nil true nil nil] (mapv :sign? (butlast tokens)))
+            "after a space a `-` is the sign of the next value"))
+    (t/is (= [nil nil nil nil] (mapv :sign? (butlast (lex/tokenize "10px - 5" {:greedy-strings? true})))))
+    (t/is (= [nil nil nil nil] (mapv :sign? (butlast (lex/tokenize "10px-5" {:greedy-strings? true})))))
+    (t/is (= [nil nil nil true nil] (mapv :sign? (butlast (lex/tokenize "5px--3" {:greedy-strings? true})))))
+    (t/is (= [nil nil nil nil nil] (mapv :sign? (butlast (lex/tokenize "10px -5px")))) "a script has no signs")
+    (t/is (= [[:number "5"] [:string "px-"] [:number "3"]] (types-and-values "5px- 3" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:string "+"] [:number "3"]] (types-and-values "5+ 3" {:greedy-strings? true})))
+    (t/is (= [[:number "2"] [:string "*3"]] (types-and-values "2 *3" {:greedy-strings? true})))
+    (t/is (= [[:number "5"] [:format "px"] [:string "-solid"]] (types-and-values "5px -solid" {:greedy-strings? true}))))
+  (t/testing "greedy strings: inside parentheses and brackets the spaces around an operator don't count"
+    (let [tokens (lex/tokenize "(10px -5px) [2 *3] min(5px+ 3) 10px -5px" {:greedy-strings? true})]
+      (t/is (= [[:lparen "("] [:number "10"] [:format "px"] [:operation "-"] [:number "5"] [:format "px"] [:rparen ")"]
+                [:lblock "["] [:number "2"] [:operation "*"] [:number "3"] [:rblock "]"]
+                [:string "min"] [:lparen "("] [:number "5"] [:format "px"] [:operation "+"] [:number "3"] [:rparen ")"]
+                [:number "10"] [:format "px"] [:operation "-"] [:number "5"] [:format "px"]]
+               (mapv (juxt :type :value) (butlast tokens))))
+      (t/is (= [21] (keep-indexed #(when (:sign? %2) %1) tokens))
+            "only the `-` after the groups is a sign"))
+    (t/is (= [[:lparen "("] [:number "1"] [:is-gt ">"] [:number "2"] [:rparen ")"]]
+             (types-and-values "(1 >2)" {:greedy-strings? true})))
+    (t/is (= [[:rparen ")"] [:rparen ")"] [:number "2"] [:string "*3"]]
+             (types-and-values "))2 *3" {:greedy-strings? true}))
+          "a stray closing bracket opens no group"))
+  (t/testing "greedy strings: a sign or operator right before a word starts the word"
+    (t/is (= [[:string "-apple-system"]] (types-and-values "-apple-system" {:greedy-strings? true})))
+    (t/is (= [[:string "--my-var"]] (types-and-values "--my-var" {:greedy-strings? true})))
+    (t/is (= [[:string "Arial"] [:comma ","] [:string "-apple-system"]]
+             (types-and-values "Arial, -apple-system" {:greedy-strings? true})))
+    (t/is (= [[:operation "-"] [:number "5"] [:format "px"]] (types-and-values "-5px" {:greedy-strings? true})))
+    (t/is (= [[:operation "-"] [:reference "n"]] (types-and-values "-{n}" {:greedy-strings? true})))
+    (t/is (= [[:operation "-"] [:string "abs"] [:lparen "("]] (take 3 (types-and-values "-abs(3)" {:greedy-strings? true}))))
+    (t/is (= [[:operation "-"] [:string "apple-system"]] (types-and-values "-apple-system"))
+          "not without greedy strings"))
+  (t/testing "without greedy strings the other operators always end the number or unit"
+    (t/is (= [[:number "5"] [:operation "+"] [:string "x"]] (types-and-values "5+x")))
+    (t/is (= [[:number "5"] [:format "%"] [:operation "-"] [:string "x"]] (types-and-values "5%-x")))
+    (t/is (= [[:number "5"] [:format "px"] [:is-eq "=="] [:string "x"]] (types-and-values "5px==x")))
+    (doseq [op ["+" "*" "/" "^"]]
+      (t/is (= [[:number "5"] [:format "px"] [:operation op] [:string "x"]]
+               (types-and-values (str "5px" op "x"))))))
+  (t/testing "a word that does not start with a unit keeps its `-`"
+    (t/is (= [[:number "5"] [:string "pxx-3"]] (types-and-values "5pxx-3")))
+    (t/is (= [[:number "5"] [:string "unknown-x"]] (types-and-values "5unknown-x")))
+    (t/is (= [[:string "px-3"]] (types-and-values "px-3")))
+    (t/is (= [[:number "5"] [:string "px-3"]] (types-and-values "5 px-3")))))
 
 (t/deftest words-test
   (t/is (= [[:string "myVariable"]] (types-and-values "myVariable")))
