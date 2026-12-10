@@ -136,10 +136,15 @@
         (t/is (= :processor/dependency-error (:code parent-issue)))))))
 
 (t/deftest object-parsers-test
-  (let [res (proc/build {"spacing" {:value {:small {:value 8 :unit "px"}} :type "spacing"}}
+  (let [res (proc/build {"spacing" {:value {:small {:value 8 :unit "px"}} :type "spacing"}
+                         "deep" {:value {:a {:b {:value 8 :unit "px"}}}}
+                         "deep-with-expression" {:value {:a {:b {:value 8 :unit "px"}} :c "1 + 1"}}}
                         {:config (h/core-config)
                          :object-parsers [td/number-with-unit-parser]})]
-    (t/is (= "{small: 8px}" (value res "spacing")))))
+    (t/is (= "{small: 8px}" (value res "spacing")))
+    (t/testing "maps below the first level, with or without expressions"
+      (t/is (= "{a: {b: 8px}}" (value res "deep")))
+      (t/is (= "{a: {b: 8px}, c: 2}" (value res "deep-with-expression"))))))
 
 (t/deftest non-finite-values-test
   (t/testing "a NaN or infinite number value fails its token only"
