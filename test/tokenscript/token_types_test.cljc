@@ -8,6 +8,7 @@
   "The bundled token type schemas, validated through `tokenscript.core/build`."
   (:require
    [clojure.test :as t]
+   [tokenscript.config :as config]
    [tokenscript.core :as tsc]
    [tokenscript.lexer :as lex]
    [tokenscript.symbols :as sym]
@@ -16,14 +17,17 @@
 
 (defn- issues
   "`{name [[code path] ..]}` of the validation issues of `tokens`
-  (`{name [value type]}`), built with the bundled schemas."
-  [tokens]
-  (let [res (tsc/build (into {} (map (fn [[k [v type]]] [k (cond-> {:value v} type (assoc :type type))])) tokens))]
-    (into {} (map (fn [k] [k (mapv (juxt :code :path) (get-in res [:issues k]))])) (keys tokens))))
+  (`{name [value type]}`), built with the bundled schemas or `config`."
+  ([tokens] (issues nil tokens))
+  ([config tokens]
+   (let [data (into {} (map (fn [[k [v type]]] [k (cond-> {:value v} type (assoc :type type))])) tokens)
+         res  (tsc/build data (when config {:config config}))]
+     (into {} (map (fn [k] [k (mapv (juxt :code :path) (get-in res [:issues k]))])) (keys tokens)))))
 
 (defn- codes
-  [tokens]
-  (update-vals (issues tokens) #(mapv first %)))
+  ([tokens] (codes nil tokens))
+  ([config tokens]
+   (update-vals (issues config tokens) #(mapv first %))))
 
 (t/deftest numeric-types-test
   (t/is (= {"ok" [] "plain" [] "rem" [] "glued" ["INVALID_DIMENSION_TYPE"]
@@ -94,6 +98,72 @@
   (t/testing "the resolved value is checked, not the written one"
     (t/is (= {"base" [] "angle" ["INVALID_SIZING_UNIT"]}
              (codes {"base" ["8" "sizing"] "angle" ["{base} * 1deg" "sizing"]})))))
+
+(def ^:private px-rem
+  {"px" "px" "rem" "px"})
+
+(def ^:private px-rem-config
+  (config/accept-units (tsc/default-config)
+                       {"dimension" px-rem
+                        "borderWidth" (assoc px-rem "%" "%")
+                        "lineHeights" (assoc px-rem "%" "%")}))
+
+(t/deftest accepted-units-test
+  (t/testing "a type takes only the units the caller gives it"
+    (t/is (= {"px" [] "rem" [] "plain" [] "em" ["INVALID_UNIT"] "percent" ["INVALID_UNIT"]}
+             (codes px-rem-config {"px" ["8px" "dimension"] "rem" ["1rem" "dimension"]
+                                   "plain" ["8" "dimension"] "em" ["1em" "dimension"]
+                                   "percent" ["50%" "dimension"]}))))
+  (t/testing "the issue names the unit and the units the type takes"
+    (t/is (= {:unit "vw" :units ["px" "rem"] :token-type "dimension"}
+             (-> (tsc/build {"x" {:value "2vw" :type "dimension"}} {:config px-rem-config})
+                 (get-in [:issues "x" 0 :data])))))
+  (t/testing "the unit is checked before the type's script"
+    (t/is (= {"angle" ["INVALID_UNIT"] "negative-em" ["INVALID_UNIT"]}
+             (codes px-rem-config {"angle" ["4deg" "dimension"]
+                                   "negative-em" ["-1em" "lineHeights"]}))))
+  (t/testing "the type's own checks still run on the units it takes"
+    (t/is (= {"percent" ["INVALID_BORDER_WIDTH_UNIT"] "negative" ["INVALID_LINE_HEIGHT_NEGATIVE"]}
+             (codes px-rem-config {"percent" ["10%" "borderWidth"]
+                                   "negative" ["-1rem" "lineHeights"]}))))
+  (t/testing "the fields of a composite are checked as their types"
+    (t/is (= {"ok" []
+              "bad" [["INVALID_UNIT" ["lineHeight"]]]
+              "shadow" [["INVALID_UNIT" [0 "blur"]]]}
+             (-> (issues px-rem-config
+                         {"ok" [{"fontSize" "16" "lineHeight" "150%"} "typography"]
+                          "bad" [{"fontSize" "16" "lineHeight" "1.5em"} "typography"]
+                          "shadow" [[{"offsetX" "0" "offsetY" "4px" "blur" "1em" "spread" "0" "color" "#000"}]
+                                    "shadow"]})
+                 (update-vals (fn [is] (mapv (fn [[code path]] [code (vec path)]) is)))))))
+  (t/testing "types without units take what their scripts take"
+    (t/is (= {"em" [] "vw" []}
+             (codes px-rem-config {"em" ["1em" "sizing"] "vw" ["2vw" "fontSizes"]}))))
+  (t/testing "a config with other units is not answered from the cache of this one"
+    (t/is (= {"em" ["INVALID_UNIT"]} (codes px-rem-config {"em" ["1em" "dimension"]})))
+    (t/is (= {"em" []} (codes (config/accept-units px-rem-config {"dimension" {"em" "em"}})
+                              {"em" ["1em" "dimension"]})))))
+
+(defn- config-error
+  [f]
+  (try
+    (f)
+    nil
+    (catch #?(:clj Exception :cljs :default) e
+      (select-keys (ex-data e) [:code :data]))))
+
+(t/deftest accept-units-conversions-test
+  (t/testing "a unit kept as it is needs no unit schema"
+    (t/is (some? (config/accept-units (tsc/default-config) {"dimension" {"em" "em"}}))))
+  (t/testing "a target the unit registry can't reach is a config error"
+    (t/is (= {:code :config/invalid-specification
+              :data {:kind "token-units" :token-type "dimension" :unit "deg" :target "px"
+                     :reason :no-conversion}}
+             (config-error #(config/accept-units (tsc/default-config) {"dimension" {"deg" "px"}}))))
+    (t/is (= {:code :config/invalid-specification
+              :data {:kind "token-units" :token-type "dimension" :unit "pt" :target "px"
+                     :reason :unknown-unit}}
+             (config-error #(config/accept-units (tsc/default-config) {"dimension" {"pt" "px"}}))))))
 
 (t/deftest negative-test
   (t/is (= {"a" ["INVALID_SIZING_NEGATIVE"] "b" ["INVALID_BORDER_RADIUS_NEGATIVE"]

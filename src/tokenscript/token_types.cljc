@@ -15,7 +15,8 @@
 
   `TokenTypeRegistry` has the common registry fields (see
   `tokenscript.registry`) plus `validation`
-  (`{name-key {:script .. :ast ..}}`)."
+  (`{name-key {:script .. :ast ..}}`) and `units` (`{name-key {unit
+  target-unit}}`, see `tokenscript.config/accept-units`)."
   (:require
    [clojure.walk :as walk]
    [tokenscript.ast :as ast]
@@ -52,6 +53,16 @@
         ;; Drops the cached validation results
         (assoc :cache (reg/new-cache)))))
 
+(defn register-units
+  "Sets the units a value of `token-type` may have, `{unit target-unit}`.
+  See `tokenscript.config/accept-units`, which also checks the
+  conversions."
+  [registry token-type units]
+  (-> registry
+      (assoc-in [:units (u/name-key token-type)] (update-keys units u/name-key))
+      ;; Drops the cached validation results
+      (assoc :cache (reg/new-cache))))
+
 (defn- register-spec
   [registry uri spec]
   (let [uri (suri/normalize uri)
@@ -61,19 +72,25 @@
       (register-validation registry (:name spec) validation)
       registry)))
 
-(defrecord TokenTypeRegistry [specs spec-types validation cache]
+(defrecord TokenTypeRegistry [specs spec-types validation units cache]
   reg/ISchemaRegistry
   (register [this uri spec]
     (register-spec this uri spec)))
 
 (defn empty-registry
   []
-  (->TokenTypeRegistry {} {} {} (reg/new-cache)))
+  (->TokenTypeRegistry {} {} {} {} (reg/new-cache)))
 
 (defn validation
   "Validation entry (`{:script :ast}`) for a token type."
   [registry token-type]
   (u/get-name (:validation registry) token-type))
+
+(defn units
+  "The units a value of `token-type` may have, `{unit target-unit}` keyed
+  by `tokenscript.util/name-key`. Nil when any unit is fine."
+  [registry token-type]
+  (u/get-name (:units registry) token-type))
 
 (defn- error-types-of
   [registry token-type]
