@@ -19,6 +19,7 @@
   (:require
    [clojure.walk :as walk]
    [tokenscript.colors :as colors]
+   [tokenscript.errors :as err]
    [tokenscript.functions :as functions]
    [tokenscript.registry :as reg]
    [tokenscript.symbols :as sym]
@@ -63,6 +64,38 @@
 (defn register-schemas
   [config schemas]
   (reduce register-schema config schemas))
+
+(defn- check-conversion
+  "Raises unless `unit` is its own `target` or the unit registry can
+  convert the one to the other."
+  [config token-type unit target]
+  (let [registry   (:units config)
+        source-uri (units/uri-by-keyword registry unit)
+        target-uri (units/uri-by-keyword registry target)]
+    (when-not (or (u/name= unit target)
+                  (and source-uri target-uri (some? (reg/conversion-steps registry source-uri target-uri))))
+      (err/raise :config/invalid-specification
+                 {:data {:kind "token-units" :token-type token-type :unit unit :target target
+                         :reason (if (and source-uri target-uri) :no-conversion :unknown-unit)}}))))
+
+(defn accept-units
+  "Sets the units the values of each token type may have, and the unit
+  each of them converts to:
+
+    {\"dimension\" {\"px\" \"px\" \"rem\" \"px\"}}
+
+  A dimension in `em` then fails validation with `INVALID_UNIT`, and
+  `tokenscript.core/convert-number` takes `1rem` to its target, `16px`.
+  A plain number is up to the type. A unit kept as it is (`{\"em\" \"em\"}`)
+  needs no unit schema; for another target, a unit the unit registry
+  doesn't know or can't convert raises `:config/invalid-specification`."
+  [config units-by-type]
+  (reduce-kv (fn [config token-type units]
+               (doseq [[unit target] units]
+                 (check-conversion config token-type unit target))
+               (update config :tokens token-types/register-units token-type units))
+             config
+             units-by-type))
 
 (def valid-type-names
   "Type names accepted in variable declarations, in the order used by

@@ -18,7 +18,8 @@
    [tokenscript.interpreter :as interp]
    [tokenscript.registry :as reg]
    [tokenscript.symbols :as sym]
-   [tokenscript.token-types :as token-types]))
+   [tokenscript.token-types :as token-types]
+   [tokenscript.util :as u]))
 
 (def max-depth 10)
 
@@ -41,12 +42,13 @@
         v))))
 
 (defn- type-info
-  "`{:spec .. :validation ..}` of a token type, with nil values when it is
-  not registered."
+  "`{:spec .. :validation .. :units ..}` of a token type, with nil values
+  when it is not registered."
   [registry token-type]
   (memoized registry ::types token-type
             #(hash-map :spec (reg/spec-by-name registry token-type)
-                       :validation (token-types/validation registry token-type))))
+                       :validation (token-types/validation registry token-type)
+                       :units (token-types/units registry token-type))))
 
 (defn- spec-at
   [registry url]
@@ -67,9 +69,24 @@
       (catch #?(:clj Throwable :cljs :default) e
         {:error "VALIDATION_ERROR" :data (err/cause-data e)}))))
 
-;; Script results only depend on the type and the value. Scalar values are
+(defn- unit-error
+  "A number in a unit the caller left out of the type's units, see
+  `tokenscript.config/accept-units`."
+  [units value]
+  (when (and units (sym/number-with-unit? value) (nil? (u/get-name units (:unit value))))
+    {:error "INVALID_UNIT" :data {:unit (:unit value) :units (vec (sort (keys units)))}}))
+
+(defn- value-error
+  "`{:error code :data ..}` of `value` as a value of a type, nil when it
+  is valid. The unit is checked before the type's script runs."
+  [config {:keys [units validation]} value]
+  (or (unit-error units value)
+      (when validation (script-error config validation value))))
+
+;; Results only depend on the type and the value. Scalar values are
 ;; immutable and repeat within a build and across builds, so their results
-;; are kept in the registry's cache, which a new registration replaces.
+;; are kept in the registry's cache, which a new registration (a script or
+;; units) replaces.
 ;; Lists, dictionaries and tokens hold mutable content and are not kept.
 (def ^:private max-cached-results 10000)
 
@@ -111,12 +128,12 @@
     (sym/color? value) [::hex (str (sym/value value) "/" (:alpha value))]
     :else [::other value]))
 
-(defn- cached-script-error
-  "`script-error`, cached in the token type registry by the type name and
+(defn- cached-value-error
+  "`value-error`, cached in the token type registry by the type name and
   value, together with the rest of the config it was computed with."
-  [config validation token-type value]
+  [config info token-type value]
   (if-not (cacheable? value)
-    (script-error config validation value)
+    (value-error config info value)
     (let [cache (:cache (:tokens config))
           entry (::results @cache)
           results (if (same-context? entry config) (:results entry) {})
@@ -124,7 +141,7 @@
           cached (-> results (get token-type) (get kind) (get x none))]
       (if-not (identical? none cached)
         cached
-        (let [error (script-error config validation value)
+        (let [error (value-error config info value)
               results (if (< (:count entry 0) max-cached-results) results {})]
           (swap! cache assoc ::results
                  {:config config
@@ -134,8 +151,8 @@
 
 (defn- run-script
   [config token-type value path]
-  (let [{:keys [validation]} (type-info (:tokens config) token-type)]
-    (if-let [{:keys [error data]} (when validation (cached-script-error config validation token-type value))]
+  (let [info (type-info (:tokens config) token-type)]
+    (if-let [{:keys [error data]} (cached-value-error config info token-type value)]
       (failure error token-type path data)
       {:valid? true :token-type token-type})))
 
@@ -252,15 +269,15 @@
   "Validation issues for a resolved token value. Returns `[]` when the
   type has no registered spec or the value is not a symbol."
   [config token-name token-type value]
-  (let [{:keys [spec validation]} (when (and config (sym/symbol? value))
-                                    (type-info (:tokens config) token-type))]
+  (let [{:keys [spec] :as info} (when (and config (sym/symbol? value))
+                                  (type-info (:tokens config) token-type))]
     (cond
       (nil? spec)
       []
 
       ;; Most tokens: a scalar of a type without fields
       (and (cacheable? value) (nil? (:schema spec)))
-      (if-let [error (when validation (cached-script-error config validation token-type value))]
+      (if-let [error (cached-value-error config info token-type value)]
         [(->issue token-name token-type (assoc error :token-type token-type))]
         [])
 
