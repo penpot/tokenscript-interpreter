@@ -56,6 +56,44 @@ is checked first, then the sign: `-4deg` as a border radius is
 Offsets, gaps, margins and letter spacing may be negative; sizes, radii,
 border widths, font sizes and line heights may not. Zero is valid.
 
+### Units a caller accepts
+
+A caller can narrow the units of a type, and say what each one
+converts to, with `config/accept-units`:
+
+```clojure
+(require '[tokenscript.core :as ts]
+         '[tokenscript.config :as config])
+
+(def cfg
+  (config/accept-units (ts/default-config)
+                       {"dimension"   {"px" "px" "rem" "px"}
+                        "lineHeights" {"px" "px" "rem" "px" "%" "%"}}))
+
+(:issues (ts/build {"gap" {:value "1em" :type "dimension"}} {:config cfg}))
+;; => {"gap" [{:code "INVALID_UNIT" :data {:unit "em" :units ["px" "rem"] :token-type "dimension"} ...}]}
+
+(ts/convert-number cfg (ts/literal-number "1rem") "px")
+;; => 16px
+```
+
+- A number in a unit the map leaves out fails with `INVALID_UNIT`,
+  with the unit and the units the type takes in `:data`. A plain
+  number is up to the type's script.
+- The unit is checked first, then the type's script runs as before: a
+  unit the caller accepts but the type doesn't is still the type's
+  error (`10%` as a `borderWidth` is `INVALID_BORDER_WIDTH_UNIT`).
+- The fields of a typography, shadow or gradient are checked as their
+  types, so `lineHeights` above also covers the `lineHeight` of a
+  typography.
+- A type left out of the map takes the units its script takes.
+- The target is what the caller converts the unit to, with
+  `ts/convert-number` and the conversions of the unit registry
+  ([Units](schemas.md#units)). A unit kept as it is (`{"em" "em"}`) needs no unit
+  schema. Another target needs a conversion path, else `accept-units`
+  raises `:config/invalid-specification` with `:reason`
+  `:unknown-unit` or `:no-conversion`.
+
 ## Token type schemas
 
 ```clojure
@@ -135,5 +173,6 @@ stops at a depth of 10 with `MAX_VALIDATION_DEPTH_EXCEEDED`.
 | `validation/validate` | Validates a symbol as a token type. Returns `{:valid? :error :token-type :path :data}` results. |
 | `validation/type-issues` | The failures as issues, as the resolver stores them; see [Errors and issues](errors.md#issues). |
 | `token-types/register-validation` | Sets the validation script of a token type in a registry. |
+| `config/accept-units` | Sets the units each token type takes and their targets, see [Units a caller accepts](#units-a-caller-accepts). |
 
 `processor/resolve-value` validates its value when given `:type`.
