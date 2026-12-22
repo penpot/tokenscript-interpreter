@@ -22,6 +22,7 @@
   See docs/language.md."
   (:require
    [clojure.string :as str]
+   [clojure.walk :as walk]
    [tokenscript.errors :as err]
    [tokenscript.lexer :as lex]))
 
@@ -304,12 +305,27 @@
       (format-node p node)
       (attribute-access p node))))
 
+(defn- shift-positions
+  "The AST `node` with its tokens moved `offset` characters on. The
+  `${expr}` of a template string is parsed on its own, so its tokens
+  count from the start of the expression instead of the text."
+  [node offset]
+  (walk/postwalk (fn [x]
+                   (if (and (map? x) (some? (:pos x)) (some? (:end-pos x)))
+                     (-> x (update :pos + offset) (update :end-pos + offset))
+                     x))
+                 node))
+
 (defn- template-string
   "Splits the raw template content into literal, `{ref}` and `${expr}`
-  parts. Sub expressions are parsed with a fresh script mode parser."
+  parts. Sub expressions are parsed with a fresh script mode parser. The
+  references of both get their own position in the text, like a
+  reference outside a template string, so they can be renamed in place."
   [p]
   (let [tok (eat p :template-string)
         raw (:value tok)
+        ;; the lexer keeps the content as written: it starts after the backtick
+        offset (inc (:pos tok))
         n (count raw)
         parts (volatile! [])
         literal (volatile! "")
@@ -350,7 +366,7 @@
               (let [sub (make-parser (lex/make-lexer (subs raw start end)) nil)
                     node (expr sub)]
                 (doseq [r (:references @sub)] (add-reference p r))
-                (vswap! parts conj node))
+                (vswap! parts conj (shift-positions node (+ offset start))))
               (recur (inc end)))
 
             ;; {ref}
@@ -371,7 +387,8 @@
                   (parse-error p :parser/invalid-syntax {:reason :empty-template-reference}))
                 (add-reference p ref-path)
                 (vswap! parts conj {:node :reference :value ref-path
-                                    :token (assoc tok :type :reference :value ref-path)}))
+                                    :token (assoc tok :type :reference :value ref-path
+                                                  :pos (+ offset start) :end-pos (+ offset end))}))
               (recur (inc end)))
 
             :else
